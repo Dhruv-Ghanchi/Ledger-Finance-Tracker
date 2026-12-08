@@ -36,10 +36,19 @@ class Session:
         return await self.http.request(method, path, **kw)
 
 
-async def fb_signup(email_, password):
+async def fb_signup(email_, password, verify=True):
+    """Sign up in the emulator. The API now blocks unverified email/password
+    accounts (403 email_not_verified), so by default mark the address verified
+    with the emulator's admin token and return a fresh ID token."""
     async with httpx.AsyncClient() as c:
         r = await c.post(f"{FB}/accounts:signUp?key=sbx", json={"email": email_, "password": password, "returnSecureToken": True})
-        r.raise_for_status(); d = r.json(); return d["idToken"], d["localId"]
+        r.raise_for_status(); d = r.json()
+        if not verify:
+            return d["idToken"], d["localId"]
+        r = await c.post(f"{FB}/accounts:update?key=sbx", headers={"Authorization": "Bearer owner"},
+                         json={"localId": d["localId"], "emailVerified": True})
+        r.raise_for_status()
+    return await fb_signin(email_, password)
 
 
 async def fb_signin(email_, password):

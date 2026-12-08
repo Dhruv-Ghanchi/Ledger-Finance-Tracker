@@ -1,6 +1,6 @@
 # Frontend design review by agy (2026-12-08)
 
-Read-only review, theme kept as is. Status as of session 6: the items marked FIXED below were applied; everything else is a suggestion not yet applied.
+Read-only review, theme kept as is. **Status (session 7, 2026-12-09): every P1, P2 and P3 item below has been applied or verified as already done.** Notes on P2/P3: mobile analytics tooltips and the "--10k" label were already fixed in the motion pass; the FY switcher now lives in the month picker; the long-press on + opens Add Entry directly; web AddEntryDialog had no disabled SelectItems left.
 
 FIXED in session 6: analytics "--10k" axis label, home empty-category crash, IOU tab ignoring search, import sheet Business colour (now amber), web Terms/Privacy links auto-ticking consent and losing the form, chat error leaking "LLM API key", SettleDebtDialog premium check.
 
