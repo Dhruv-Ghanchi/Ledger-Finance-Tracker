@@ -1,7 +1,9 @@
 import React, { useState, useRef } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { UploadCloud, FileType, Loader2, File, CheckCircle2, AlertCircle } from "lucide-react";
+import { UploadCloud, FileType, File, CheckCircle2, AlertCircle } from "lucide-react";
+import { MorphButton } from "@/components/ui/morph-button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
@@ -119,7 +121,13 @@ export default function ImportModal({ open, onOpenChange, onParsed }) {
             disabled={loading}
           />
           
-          {file ? (
+          {loading ? (
+            <div className="w-full space-y-3 py-2" aria-busy="true" aria-label="Extracting transactions">
+              <Skeleton className="h-4 w-40 mx-auto" />
+              <Skeleton className="h-3 w-56 mx-auto" />
+              <Skeleton className="h-8 w-full rounded-md" />
+            </div>
+          ) : file ? (
             <div className="flex flex-col items-center gap-3">
               <div className="h-12 w-12 rounded-full bg-primary/10 flex items-center justify-center text-primary">
                 <CheckCircle2 className="h-6 w-6" />
@@ -161,20 +169,15 @@ export default function ImportModal({ open, onOpenChange, onParsed }) {
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={loading}>
             Cancel
           </Button>
-          <Button 
-            onClick={handleUpload} 
-            disabled={!file || loading}
+          <MorphButton
+            onClick={handleUpload}
+            status={loading ? "busy" : "idle"}
+            busyLabel="Extracting…"
+            disabled={!file}
             className="min-w-[140px]"
           >
-            {loading ? (
-              <>
-                <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                Extracting AI Data...
-              </>
-            ) : (
-              "Extract Data"
-            )}
-          </Button>
+            Extract Data
+          </MorphButton>
         </div>
       </DialogContent>
     </Dialog>

@@ -136,8 +136,9 @@ describe("AIChatAssistant", () => {
     fireEvent.submit(input.closest("form"));
 
     expect(
-      await screen.findByText(/Sorry, I encountered an error/)
+      await screen.findByText(/Sorry, I couldn't reply just now/)
     ).toBeInTheDocument();
+    expect(screen.queryByText(/API key/i)).not.toBeInTheDocument();
     consoleSpy.mockRestore();
   });
 

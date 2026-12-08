@@ -10,7 +10,8 @@ import {
   AlertDialog, AlertDialogTrigger, AlertDialogContent, AlertDialogHeader,
   AlertDialogFooter, AlertDialogTitle, AlertDialogDescription, AlertDialogCancel, AlertDialogAction,
 } from "@/components/ui/alert-dialog";
-import { Loader2, User, Mail, Phone, Camera, ArrowLeft } from "lucide-react";
+import { User, Mail, Phone, Camera, ArrowLeft } from "lucide-react";
+import { MorphButton } from "@/components/ui/morph-button";
 import { getSubscriptionExpiry } from "@/lib/format";
 import { useNavigate } from "react-router-dom";
 
@@ -194,13 +195,14 @@ export default function ProfileSettings() {
               </div>
             </div>
 
-            <Button
+            <MorphButton
               onClick={handleSave}
-              disabled={busy}
+              status={busy ? "busy" : "idle"}
+              busyLabel="Saving…"
               className="w-full h-11 bg-foreground text-background hover:bg-foreground/90 transition-colors"
             >
-              {busy ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : <>Save Changes</>}
-            </Button>
+              Save Changes
+            </MorphButton>
           </div>
 
           <div className="mt-8 border border-destructive/40 rounded-xl p-8">
@@ -230,8 +232,7 @@ export default function ProfileSettings() {
                     disabled={deleting}
                     className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
                   >
-                    {deleting ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : null}
-                    Yes, delete everything
+                    {deleting ? "Deleting…" : "Yes, delete everything"}
                   </AlertDialogAction>
                 </AlertDialogFooter>
               </AlertDialogContent>

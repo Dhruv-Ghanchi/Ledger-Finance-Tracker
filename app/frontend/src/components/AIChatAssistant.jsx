@@ -1,7 +1,8 @@
 import React, { useState, useRef, useEffect } from "react";
 import { api } from "@/lib/api";
-import { MessageSquare, X, Send, Loader2, Sparkles, BotMessageSquare } from "lucide-react";
+import { X, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import AnimatedRobot from "./AnimatedRobot";
 import RobotFaceIcon from "./RobotFaceIcon";
 import AdvisorCard from "./AdvisorCard";
@@ -120,7 +121,7 @@ export default function AIChatAssistant() {
       if (err?.response?.status === 403) {
         setMessages(messages);
       } else {
-        setMessages([...newMessages, { role: "assistant", content: "Sorry, I encountered an error. Please check if the LLM API key is configured properly in the backend." }]);
+        setMessages([...newMessages, { role: "assistant", content: "Sorry, I couldn't reply just now. Please try again in a moment." }]);
       }
     } finally {
       setLoading(false);
@@ -176,18 +177,21 @@ export default function AIChatAssistant() {
 
   return (
     <>
-      <div className={`fixed bottom-2 right-2 z-50 ${open ? 'hidden' : 'flex'} flex-col items-center animate-in slide-in-from-bottom-5`}>
+      <div className={`fixed bottom-2 right-2 z-50 ${open ? 'hidden' : 'flex'} flex-col items-center animate-in slide-in-from-bottom-5 motion-reduce:animate-none`}>
         <button
+          type="button"
           onClick={() => setOpen(true)}
-          className="relative h-36 w-36 hover:scale-105 transition-transform duration-300 click-press group focus:outline-none"
+          aria-label="Open KOIN AI assistant"
+          data-testid="chat-launcher"
+          className="relative h-24 w-24 sm:h-32 sm:w-32 hover:scale-105 motion-reduce:hover:scale-100 transition-transform duration-300 motion-reduce:transition-none click-press group rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <AnimatedRobot className="w-full h-full drop-shadow-2xl" />
         </button>
       </div>
 
       {open && (
-        <div className="fixed bottom-4 sm:bottom-6 left-4 right-4 sm:left-auto sm:right-6 w-auto sm:w-[380px] h-[600px] max-h-[80vh] bg-background border border-border rounded-2xl shadow-2xl z-50 flex flex-col overflow-hidden animate-in slide-in-from-bottom-5">
-          <div className="bg-card text-foreground px-5 py-4 flex items-center justify-between border-b border-border shadow-sm">
+        <div className="fixed bottom-4 sm:bottom-6 left-4 right-4 sm:left-auto sm:right-6 w-auto sm:w-[380px] h-[600px] max-h-[80vh] glass-surface border border-border rounded-2xl depth-e3 z-50 flex flex-col overflow-hidden animate-in slide-in-from-bottom-5 motion-reduce:animate-none" role="dialog" aria-label="KOIN AI assistant">
+          <div className="bg-card/85 text-foreground px-5 py-4 flex items-center justify-between border-b border-border">
             <div className="flex items-center gap-3">
               <div className="bg-personal/5 border border-personal/10 rounded-full w-9 h-9 flex items-center justify-center shadow-inner">
                 <RobotFaceIcon className="w-6 h-6" />
@@ -197,7 +201,7 @@ export default function AIChatAssistant() {
                 <span className="overline mt-0.5">Financial Co-Pilot</span>
               </div>
             </div>
-            <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:bg-secondary hover:text-foreground rounded-full transition-colors" onClick={() => setOpen(false)}>
+            <Button variant="ghost" size="icon" aria-label="Close assistant" className="h-10 w-10 text-muted-foreground hover:bg-secondary hover:text-foreground rounded-full transition-colors" onClick={() => setOpen(false)}>
               <X className="w-4 h-4" />
             </Button>
           </div>
@@ -225,9 +229,12 @@ export default function AIChatAssistant() {
             })}
             {loading && (
               <div className="flex justify-start">
-                <div className="max-w-[85%] rounded-2xl px-4 py-3 bg-background border border-border shadow-sm rounded-tl-sm flex items-center gap-2 text-muted-foreground">
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  <span className="text-xs">Thinking...</span>
+                <div className="max-w-[85%] rounded-2xl px-4 py-3 bg-card/90 border border-border depth-e1 rounded-tl-sm space-y-2 min-w-[160px]">
+                  <div className="space-y-1.5" aria-hidden="true">
+                    <Skeleton className="h-2.5 w-32" />
+                    <Skeleton className="h-2.5 w-24" />
+                  </div>
+                  <span className="text-xs text-muted-foreground block" role="status">Thinking...</span>
                 </div>
               </div>
             )}
@@ -239,6 +246,7 @@ export default function AIChatAssistant() {
               <input
                 type="text"
                 placeholder="Type a message..."
+                aria-label="Message KOIN AI"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 className="w-full bg-muted/50 border border-transparent focus:border-border rounded-xl px-4 py-3 pr-12 text-sm outline-none transition-all"
@@ -247,6 +255,7 @@ export default function AIChatAssistant() {
               <Button 
                 type="submit" 
                 size="icon" 
+                aria-label="Send message"
                 variant="ghost" 
                 className="absolute right-1 h-10 w-10 text-primary hover:bg-transparent disabled:opacity-50"
                 disabled={!input.trim() || loading}

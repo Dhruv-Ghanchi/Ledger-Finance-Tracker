@@ -2,7 +2,8 @@ import React, { useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { createUserWithEmailAndPassword, signInWithPopup, googleProvider, auth } from "@/lib/firebase";
 import { Button } from "@/components/ui/button";
-import { Eye, EyeOff } from "lucide-react";
+import { Eye, EyeOff, Loader2 } from "lucide-react";
+import { authErrorMessage } from "@/lib/authErrors";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
 
@@ -16,6 +17,7 @@ export default function Register() {
   const [showPassword, setShowPassword] = useState(false);
   const [agreeTerms, setAgreeTerms] = useState(false);
   const [promoCode, setPromoCode] = useState("");
+  const [busy, setBusy] = useState(false);
   const navigate = useNavigate();
 
   const notifyPromoResult = (status) => {
@@ -50,10 +52,12 @@ export default function Register() {
       toast.error("You must agree to the Terms and Privacy Policy to register.");
       return;
     }
+    setBusy(true);
     try {
       await createUserWithEmailAndPassword(auth, email, password);
     } catch (error) {
-      toast.error("Failed to register: " + error.message);
+      toast.error(authErrorMessage(error, "Could not create your account. Please try again."));
+      setBusy(false);
       return;
     }
 
@@ -66,20 +70,25 @@ export default function Register() {
       if (promoCode.trim()) notifyPromoResult(data?.promo_status);
     } catch {
       toast.error("Account created, but Ledger could not finish setup. Check your connection and try again.");
+      setBusy(false);
       handleSuccess();
       return;
     }
 
+    setBusy(false);
     handleSuccess();
   };
 
   const handleGoogleLogin = async () => {
     let user;
+    setBusy(true);
     try {
       const result = await signInWithPopup(auth, googleProvider);
       user = result.user;
     } catch (error) {
-      toast.error("Failed to register with Google: " + error.message);
+      const msg = authErrorMessage(error, "Google sign-up failed. Please try again.");
+      if (msg) toast.error(msg);
+      setBusy(false);
       return;
     }
 
@@ -93,6 +102,7 @@ export default function Register() {
     } catch {
       toast.error("Google sign-in succeeded, but Ledger could not finish setup. Check your connection and try again.");
     }
+    setBusy(false);
     handleSuccess();
   };
 
@@ -177,15 +187,18 @@ export default function Register() {
                 <div className="relative">
                   <input 
                     type={showPassword ? "text" : "password"}
+                    autoComplete="new-password"
                     value={password} 
                     onChange={e => setPassword(e.target.value)} 
-                    className="w-full flex h-10 rounded-md border border-input bg-transparent px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2" 
+                    className="w-full flex h-10 rounded-md border border-input bg-transparent pl-3 pr-10 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2" 
                     required 
                   />
                   <button 
                     type="button"
                     onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    aria-pressed={showPassword}
+                    className="absolute right-1 top-1/2 -translate-y-1/2 h-8 w-8 inline-flex items-center justify-center rounded text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
@@ -196,15 +209,18 @@ export default function Register() {
                 <div className="relative">
                   <input 
                     type={showPassword ? "text" : "password"}
+                    autoComplete="new-password"
                     value={confirmPassword} 
                     onChange={e => setConfirmPassword(e.target.value)} 
-                    className="w-full flex h-10 rounded-md border border-input bg-transparent px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2" 
+                    className="w-full flex h-10 rounded-md border border-input bg-transparent pl-3 pr-10 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2" 
                     required 
                   />
                   <button 
                     type="button"
                     onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    aria-pressed={showPassword}
+                    className="absolute right-1 top-1/2 -translate-y-1/2 h-8 w-8 inline-flex items-center justify-center rounded text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
@@ -222,12 +238,12 @@ export default function Register() {
                 required
               />
               <label htmlFor="terms" className="text-xs text-muted-foreground leading-relaxed">
-                I have read and agree to the <Link to="/terms" onClick={() => setAgreeTerms(true)} className="text-foreground underline">Terms</Link> and <Link to="/privacy" onClick={() => setAgreeTerms(true)} className="text-foreground underline">Privacy Policy</Link>.
+                I have read and agree to the <Link to="/terms" target="_blank" rel="noopener noreferrer" className="text-foreground underline">Terms</Link> and <Link to="/privacy" target="_blank" rel="noopener noreferrer" className="text-foreground underline">Privacy Policy</Link>.
               </label>
             </div>
 
-            <button type="submit" className="w-full inline-flex items-center justify-center gap-2 rounded-md bg-foreground text-background text-sm font-medium py-3 hover:bg-foreground/90 transition-colors">
-              Register
+            <button type="submit" disabled={busy} aria-busy={busy} className="w-full inline-flex items-center justify-center gap-2 rounded-md bg-foreground text-background text-sm font-medium py-3 hover:bg-foreground/90 transition-colors disabled:opacity-70 disabled:cursor-not-allowed">
+              {busy ? <><Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> Creating account…</> : "Register"}
             </button>
           </form>
 
@@ -238,7 +254,7 @@ export default function Register() {
           </div>
 
           <div className="flex flex-col items-center gap-2">
-            <Button onClick={handleGoogleLogin} variant="outline" className="w-full h-11 border-border">
+            <Button onClick={handleGoogleLogin} disabled={busy} variant="outline" className="w-full h-11 border-border">
               <svg className="w-4 h-4 mr-2" viewBox="0 0 24 24">
                 <path fill="currentColor" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
                 <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
@@ -248,7 +264,7 @@ export default function Register() {
               Sign up with Google
             </Button>
             <span className="text-[10px] text-muted-foreground text-center px-4">
-              By continuing with Google, you agree to our <Link to="/terms" className="underline">Terms</Link> and <Link to="/privacy" className="underline">Privacy Policy</Link>.
+              By continuing with Google, you agree to our <Link to="/terms" target="_blank" rel="noopener noreferrer" className="underline">Terms</Link> and <Link to="/privacy" target="_blank" rel="noopener noreferrer" className="underline">Privacy Policy</Link>.
             </span>
           </div>
           

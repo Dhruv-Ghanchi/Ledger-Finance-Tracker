@@ -6,9 +6,12 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Loader2, CreditCard, Calendar, AlertCircle, CheckCircle2, XCircle, ArrowLeft } from "lucide-react";
+import { CreditCard, Calendar, AlertCircle, CheckCircle2, XCircle, ArrowLeft } from "lucide-react";
+import { Skeleton } from "@/components/ui/skeleton";
+import { MorphButton } from "@/components/ui/morph-button";
 import { Link, useNavigate } from "react-router-dom";
 import { formatINR, getSubscriptionExpiry } from "@/lib/format";
+import ConfirmDialog from "@/components/ConfirmDialog";
 import { hasPremiumAccess, isPaidPlan, isTrialActive } from "@/lib/premium";
 
 export default function SubscriptionPage() {
@@ -18,6 +21,7 @@ export default function SubscriptionPage() {
   const [subscription, setSubscription] = useState(null);
   const [paymentHistory, setPaymentHistory] = useState([]);
   const [cancelling, setCancelling] = useState(false);
+  const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
   const [promoCode, setPromoCode] = useState("");
   const [redeeming, setRedeeming] = useState(false);
   const autoUpgradeTriggered = useRef(false);
@@ -56,9 +60,7 @@ export default function SubscriptionPage() {
   }, [fetchSubscription]);
 
   const handleCancel = async () => {
-    if (!window.confirm("Are you sure you want to cancel your subscription? You'll lose premium access at the end of the billing period.")) {
-      return;
-    }
+    setConfirmCancelOpen(false);
     setCancelling(true);
     try {
       await api.post("/payments/cancel");
@@ -112,8 +114,14 @@ export default function SubscriptionPage() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-background flex items-center justify-center">
-        <Loader2 className="w-8 h-8 animate-spin text-foreground" />
+      <div className="min-h-screen bg-background" aria-busy="true" aria-label="Loading subscription">
+        <div className="max-w-[1400px] mx-auto px-6 py-8">
+          <div className="max-w-3xl mx-auto space-y-6">
+            <Skeleton className="h-10 w-64" />
+            <Skeleton className="h-48 w-full rounded-lg" />
+            <Skeleton className="h-32 w-full rounded-lg" />
+          </div>
+        </div>
       </div>
     );
   }
@@ -208,14 +216,15 @@ export default function SubscriptionPage() {
                 <div className="border-t border-border pt-4">
                   {paidPlan && (
                     <>
-                      <Button 
-                        variant="destructive" 
-                        onClick={handleCancel}
-                        disabled={cancelling}
+                      <MorphButton
+                        variant="destructive"
+                        onClick={() => setConfirmCancelOpen(true)}
+                        status={cancelling ? "busy" : "idle"}
+                        busyLabel="Cancelling…"
                         className="w-full"
                       >
-                        {cancelling ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : <>Cancel Subscription</>}
-                      </Button>
+                        Cancel Subscription
+                      </MorphButton>
                       <p className="text-xs text-muted-foreground text-center mt-2">
                         You'll retain premium access until the end of your current billing period.
                       </p>
@@ -258,9 +267,13 @@ export default function SubscriptionPage() {
                     onKeyDown={(e) => e.key === "Enter" && handleRedeemPromo()}
                     className="uppercase"
                   />
-                  <Button onClick={handleRedeemPromo} disabled={redeeming || !promoCode.trim()}>
-                    {redeeming ? <Loader2 className="w-4 h-4 animate-spin" /> : "Redeem"}
-                  </Button>
+                  <MorphButton
+                    onClick={handleRedeemPromo}
+                    status={redeeming ? "busy" : "idle"}
+                    disabled={!promoCode.trim()}
+                  >
+                    Redeem
+                  </MorphButton>
                 </div>
               </CardContent>
             </Card>
@@ -336,6 +349,18 @@ export default function SubscriptionPage() {
           </Card>
         </div>
       </main>
+
+      <ConfirmDialog
+        open={confirmCancelOpen}
+        onOpenChange={setConfirmCancelOpen}
+        title="Cancel your subscription?"
+        description="You'll keep premium access until the end of the current billing period."
+        confirmLabel="Cancel subscription"
+        cancelLabel="Keep subscription"
+        destructive
+        onConfirm={handleCancel}
+        testId="cancel-subscription-dialog"
+      />
     </div>
   );
 }

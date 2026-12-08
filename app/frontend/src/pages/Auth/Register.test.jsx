@@ -22,7 +22,7 @@ jest.mock(
     const mockNavigate = jest.fn();
     const React = require("react");
     return {
-      Link: ({ children, to }) => React.createElement("a", { href: to }, children),
+      Link: ({ children, to, ...rest }) => React.createElement("a", { href: to, ...rest }, children),
       useNavigate: () => mockNavigate,
       mockNavigate,
     };
@@ -51,6 +51,17 @@ async function submitRegistration(container, promoCode = "NOTREAL") {
 describe("Register", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+  });
+
+  it("legal links open in a new tab and never tick the consent box", () => {
+    render(<Register />);
+    for (const name of ["Terms", "Privacy Policy"]) {
+      for (const link of screen.getAllByRole("link", { name })) {
+        expect(link).toHaveAttribute("target", "_blank");
+        fireEvent.click(link);
+      }
+    }
+    expect(screen.getByRole("checkbox")).not.toBeChecked();
   });
 
   it("explains when a submitted promo code is invalid", async () => {

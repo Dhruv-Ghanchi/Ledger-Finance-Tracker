@@ -156,3 +156,101 @@ h1, h2, h3, h4, h5, h6, .font-display {
 
 /* Utility */
 .divider-thick { border-bottom: 2px solid hsl(var(--foreground)); }
+
+/* Depth tokens (derived strictly from existing theme hues) */
+:root {
+  --shadow-e0: none;
+  --shadow-e1: 0 1px 2px hsl(var(--foreground) / 0.04), 0 4px 12px -2px hsl(var(--foreground) / 0.05);
+  --shadow-e2: 0 2px 6px hsl(var(--foreground) / 0.05), 0 10px 24px -4px hsl(var(--foreground) / 0.08);
+  --shadow-e3: 0 4px 10px hsl(var(--foreground) / 0.06), 0 20px 40px -6px hsl(var(--foreground) / 0.10);
+  --shadow-inner-border: inset 0 1px 0 0 hsl(0 0% 100% / 0.6);
+  --glow-personal: 0 12px 32px -4px hsl(var(--personal) / 0.16);
+  --glow-business: 0 12px 32px -4px hsl(var(--business) / 0.16);
+  --glow-income: 0 12px 32px -4px hsl(var(--income) / 0.15);
+}
+
+.depth-e0 { box-shadow: var(--shadow-e0); }
+.depth-e1 { box-shadow: var(--shadow-e1), var(--shadow-inner-border); }
+.depth-e2 { box-shadow: var(--shadow-e2), var(--shadow-inner-border); }
+.depth-e3 { box-shadow: var(--shadow-e3), var(--shadow-inner-border); }
+
+.glass-surface {
+  background-color: hsl(var(--card) / 0.72);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: var(--shadow-e2), var(--shadow-inner-border);
+}
+
+.glow-personal { box-shadow: var(--shadow-e2), var(--shadow-inner-border), var(--glow-personal); }
+.glow-business { box-shadow: var(--shadow-e2), var(--shadow-inner-border), var(--glow-business); }
+.glow-income { box-shadow: var(--shadow-e2), var(--shadow-inner-border), var(--glow-income); }
+
+/* Shimmer for skeletons */
+@keyframes ledger-shimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+
+.skeleton-shimmer {
+  background-image: linear-gradient(
+    90deg,
+    hsl(var(--muted)) 0%,
+    hsl(var(--background) / 0.85) 50%,
+    hsl(var(--muted)) 100%
+  );
+  background-size: 200% 100%;
+  animation: ledger-shimmer 1.5s ease-in-out infinite;
+}
+
+/* Empty state idle float */
+@keyframes ledger-float {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-4px); }
+}
+
+.empty-float {
+  animation: ledger-float 4s ease-in-out infinite;
+}
+
+/* Inline validation shake */
+@keyframes ledger-shake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-6px); }
+  40% { transform: translateX(6px); }
+  60% { transform: translateX(-4px); }
+  80% { transform: translateX(4px); }
+}
+
+.animate-shake {
+  animation: ledger-shake 320ms ease-in-out;
+}
+
+/* New entry highlight flash */
+@keyframes ledger-flash-personal {
+  0% { background-color: hsl(var(--personal) / 0.14); }
+  100% { background-color: transparent; }
+}
+
+@keyframes ledger-flash-business {
+  0% { background-color: hsl(var(--business) / 0.16); }
+  100% { background-color: transparent; }
+}
+
+.flash-personal { animation: ledger-flash-personal 600ms ease-out; }
+.flash-business { animation: ledger-flash-business 600ms ease-out; }
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-shimmer,
+  .empty-float,
+  .animate-shake,
+  .flash-personal,
+  .flash-business {
+    animation: none !important;
+  }
+  .hover-lift:hover {
+    transform: none;
+  }
+  .click-press:active {
+    transform: none;
+  }
+}

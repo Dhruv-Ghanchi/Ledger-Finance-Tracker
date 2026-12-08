@@ -6,7 +6,8 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
-import { ShieldCheck, BarChart3, Smartphone, ArrowRight, Zap, CheckCircle2, Github, Linkedin, MessageSquare, Mail, Phone, Loader2, FileSpreadsheet, ReceiptText, Twitter, Plus, Download, User, Instagram, Scan, FileText, Menu, Apple, Clock, Paperclip, X } from "lucide-react";
+import { ShieldCheck, BarChart3, Smartphone, ArrowRight, Zap, CheckCircle2, Github, Linkedin, MessageSquare, Mail, Phone, FileSpreadsheet, ReceiptText, Twitter, Plus, Download, User, Instagram, Scan, FileText, Menu, Apple, Clock, Paperclip, X } from "lucide-react";
+import { MorphButton } from "@/components/ui/morph-button";
 
 // GitHub's "latest" release alias always resolves to the newest release's
 // asset with this exact filename — the uploaded release asset must be named
@@ -671,9 +672,14 @@ export default function Landing() {
                       </div>
                     </div>
                   </div>
-                  <Button type="submit" disabled={contactSubmitting} className="w-full h-12 bg-foreground text-background hover:bg-foreground/90 font-medium text-sm transition-all shadow-sm">
-                    {contactSubmitting ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : <span>Send Message</span>}
-                  </Button>
+                  <MorphButton
+                    type="submit"
+                    status={contactSubmitting ? "busy" : "idle"}
+                    busyLabel="Sending…"
+                    className="w-full h-12 bg-foreground text-background hover:bg-foreground/90 font-medium text-sm transition-all shadow-sm"
+                  >
+                    Send Message
+                  </MorphButton>
                 </form>
               </div>
             </div>

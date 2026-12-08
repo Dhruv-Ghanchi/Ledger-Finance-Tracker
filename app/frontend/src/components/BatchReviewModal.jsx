@@ -5,7 +5,8 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
-import { Loader2, Trash2, CheckCircle2 } from "lucide-react";
+import { Trash2, CheckCircle2 } from "lucide-react";
+import { MorphButton } from "@/components/ui/morph-button";
 import { useAuth } from "@/context/AuthContext";
 import { hasPremiumAccess } from "@/lib/premium";
 
@@ -212,10 +213,15 @@ export default function BatchReviewModal({ open, onOpenChange, initialEntries, c
             <Button variant="outline" onClick={() => onOpenChange(false)} disabled={loading}>
               Cancel
             </Button>
-            <Button onClick={handleSaveAll} disabled={loading} className="min-w-[120px]">
-              {loading ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <CheckCircle2 className="w-4 h-4 mr-2" />}
+            <MorphButton
+              onClick={handleSaveAll}
+              status={loading ? "busy" : "idle"}
+              busyLabel="Importing…"
+              className="min-w-[120px]"
+            >
+              <CheckCircle2 className="w-4 h-4" />
               Save All
-            </Button>
+            </MorphButton>
           </div>
         </div>
       </DialogContent>

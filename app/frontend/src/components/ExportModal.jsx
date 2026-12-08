@@ -16,7 +16,8 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Separator } from "@/components/ui/separator";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
-import { Loader2, Mail, Download, Calendar, FileSpreadsheet, FileText, ReceiptText } from "lucide-react";
+import { Mail, Download, Calendar, FileSpreadsheet, FileText, ReceiptText } from "lucide-react";
+import { MorphButton } from "@/components/ui/morph-button";
 import { format as formatDate, subDays, startOfDay, endOfDay, startOfWeek, endOfWeek, startOfMonth, endOfMonth, startOfYear, endOfYear } from "date-fns";
 
 export default function ExportModal({ open, onOpenChange, fyStart }) {
@@ -284,13 +285,15 @@ export default function ExportModal({ open, onOpenChange, fyStart }) {
           <Button variant="outline" onClick={() => onOpenChange(false)} className="flex-1">
             Cancel
           </Button>
-          <Button
+          <MorphButton
             onClick={handleExport}
-            disabled={busy || (emailDelivery && format === "csv") || (emailDelivery && !email)}
+            status={busy ? "busy" : "idle"}
+            busyLabel={emailDelivery ? "Sending…" : "Exporting…"}
+            disabled={(emailDelivery && format === "csv") || (emailDelivery && !email)}
             className="flex-1 bg-foreground text-background hover:bg-foreground/90"
           >
-            {busy ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : <>{emailDelivery ? "Email Report" : "Download"}</>}
-          </Button>
+            {emailDelivery ? "Email Report" : "Download"}
+          </MorphButton>
         </DialogFooter>
       </DialogContent>
     </Dialog>

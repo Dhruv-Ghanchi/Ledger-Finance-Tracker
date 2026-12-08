@@ -40,6 +40,9 @@ export default function AnimatedRobot({ className }) {
           .animate-wave { animation: wave 2.5s ease-in-out infinite; transform-origin: 60px 110px; }
           .animate-blink { animation: blink 4s infinite; transform-origin: center; }
           .animate-bubble { animation: bubble-pop 6s ease-in-out infinite; transform-origin: 55px 55px; }
+          @media (prefers-reduced-motion: reduce) {
+            .animate-float, .animate-shadow, .animate-wave, .animate-blink, .animate-bubble { animation: none; }
+          }
         `}
       </style>
       

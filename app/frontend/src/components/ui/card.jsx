@@ -1,10 +1,22 @@
 import * as React from "react";
 import { cn } from "@/lib/utils";
 
-const Card = React.forwardRef(({ className, ...props }, ref) => (
+const ELEVATION_CLASS = {
+  0: "depth-e0",
+  1: "depth-e1",
+  2: "depth-e2",
+  3: "depth-e3",
+};
+
+const Card = React.forwardRef(({ className, elevation, glass = false, ...props }, ref) => (
   <div
     ref={ref}
-    className={cn("rounded-lg border bg-card text-card-foreground shadow-sm", className)}
+    className={cn(
+      "rounded-lg border bg-card text-card-foreground shadow-sm",
+      elevation !== undefined ? ELEVATION_CLASS[elevation] : null,
+      glass ? "glass-surface" : null,
+      className
+    )}
     {...props}
   />
 ));

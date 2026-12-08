@@ -25,6 +25,9 @@ import AIChatAssistant from "@/components/AIChatAssistant";
 import DebtsTab from "@/components/DebtsTab";
 import AddDebtDialog from "@/components/AddDebtDialog";
 import SettleDebtDialog from "@/components/SettleDebtDialog";
+import ConfirmDialog from "@/components/ConfirmDialog";
+import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
+import { AlertCircle } from "lucide-react";
 
 const fetcher = (url) => api.get(url).then((r) => r.data);
 
@@ -50,11 +53,37 @@ export default function Dashboard() {
   const fyOptions = useMemo(() => recentFYs(10), []);
   const monthsInFY = useMemo(() => fyMonths(fyStart), [fyStart]);
 
-  const { data: categories = [] } = useSWR("/categories", fetcher);
-  const { data: entries = [] } = useSWR(`/entries?fy_start=${fyStart}`, fetcher);
-  const { data: debts = [] } = useSWR("/debts", fetcher);
-  const { data: monthly } = useSWR(`/summary/monthly?year=${year}&month=${month}`, fetcher);
-  const { data: yearly } = useSWR(`/summary/yearly?fy_start=${fyStart}`, fetcher);
+  const [debtToDelete, setDebtToDelete] = useState(null);
+  const [scrolled, setScrolled] = useState(false);
+  const [lastAddedId, setLastAddedId] = useState(null);
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 8);
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
+
+  useEffect(() => {
+    if (!lastAddedId) return undefined;
+    const t = setTimeout(() => setLastAddedId(null), 900);
+    return () => clearTimeout(t);
+  }, [lastAddedId]);
+
+  const categoriesQ = useSWR("/categories", fetcher);
+  const entriesQ = useSWR(`/entries?fy_start=${fyStart}`, fetcher);
+  const debtsQ = useSWR("/debts", fetcher);
+  const monthlyQ = useSWR(`/summary/monthly?year=${year}&month=${month}`, fetcher);
+  const yearlyQ = useSWR(`/summary/yearly?fy_start=${fyStart}`, fetcher);
+  const categories = categoriesQ.data ?? [];
+  const entries = entriesQ.data ?? [];
+  const debts = debtsQ.data ?? [];
+  const monthly = monthlyQ.data;
+  const yearly = yearlyQ.data;
+  // Show skeletons only on the first load (no cached data yet), never on revalidation.
+  const overviewLoading = (monthlyQ.isLoading && !monthly) || (yearlyQ.isLoading && !yearly);
+  const entriesLoading = entriesQ.isLoading && !entriesQ.data;
+  const loadError = categoriesQ.error || entriesQ.error || debtsQ.error || monthlyQ.error || yearlyQ.error;
 
   useEffect(() => {
     const inFY = monthsInFY.some((m) => m.month === month && m.year === year);
@@ -144,15 +173,16 @@ export default function Dashboard() {
     }
   };
 
-  const handleDeleteDebt = async (id) => {
-    if (window.confirm("Are you sure you want to delete this IOU?")) {
-      try {
-        await api.delete(`/debts/${id}`);
-        toast.success("IOU deleted");
-        swrMutate("/debts");
-      } catch (e) {
-        toast.error("Failed to delete IOU");
-      }
+  const handleDeleteDebt = async () => {
+    const debt = debtToDelete;
+    setDebtToDelete(null);
+    if (!debt) return;
+    try {
+      await api.delete(`/debts/${debt.id}`);
+      toast.success("IOU deleted");
+      swrMutate("/debts");
+    } catch (e) {
+      toast.error("Failed to delete IOU");
     }
   };
 
@@ -171,7 +201,12 @@ export default function Dashboard() {
 
   return (
     <div className="min-h-screen bg-background">
-      <header className="sticky top-0 z-30 bg-background/85 backdrop-blur border-b border-border" data-testid="sticky-header">
+      <header
+        className={`sticky top-0 z-30 border-b border-border transition-all duration-200 ${
+          scrolled ? "glass-surface" : "bg-background/95"
+        }`}
+        data-testid="sticky-header"
+      >
         <div className="max-w-[1400px] mx-auto px-6 py-4 flex items-center gap-4">
           <Link to="/" className="flex items-center gap-2 mr-2">
             <div className="w-8 h-8 rounded-md bg-foreground flex items-center justify-center">
@@ -352,44 +387,62 @@ export default function Dashboard() {
         </div>
       </header>
 
-      <main className="max-w-[1400px] mx-auto px-6 py-8 animate-in fade-in slide-in-from-bottom-2 duration-300" data-testid="dashboard-main">
+      <main className="max-w-[1400px] mx-auto px-6 pt-8 pb-24 animate-in fade-in slide-in-from-bottom-2 duration-300" data-testid="dashboard-main">
+        {loadError && (
+          <Alert variant="destructive" className="mb-6" data-testid="dashboard-load-error">
+            <AlertCircle className="h-4 w-4" />
+            <AlertTitle>Couldn't load your data</AlertTitle>
+            <AlertDescription className="flex flex-wrap items-center gap-3">
+              <span>Check your connection and try again.</span>
+              <Button size="sm" variant="outline" onClick={() => refreshAll()} data-testid="dashboard-retry">
+                Retry
+              </Button>
+            </AlertDescription>
+          </Alert>
+        )}
         <OverviewSection
+          loading={overviewLoading}
           monthly={monthly}
           yearly={yearly}
           year={year}
           month={month}
           fyStart={fyStart}
           debts={debts}
+          onAddEntry={() => { setEditing(null); setAddOpen(true); }}
         />
 
         <div className="mt-10">
-          <Tabs defaultValue="daily" className="w-full">
+          <Tabs defaultValue="daily" indicatorLayoutId="dashboard-tabs" className="w-full">
             <div className="w-full overflow-x-auto scrollbar-none border-b border-border">
               <TabsList className="bg-transparent p-0 h-auto rounded-none w-max justify-start gap-8 min-w-full">
                 <TabsTrigger
                   value="daily"
-                  className="rounded-none border-b-2 border-transparent data-[state=active]:border-foreground data-[state=active]:bg-transparent data-[state=active]:shadow-none px-0 pb-3 font-display text-base tracking-tight whitespace-nowrap"
+                  indicatorClassName="absolute inset-x-0 bottom-0 h-[2px] bg-foreground"
+                  className="rounded-none bg-transparent px-0 pb-3 font-display text-base tracking-tight whitespace-nowrap"
                   data-testid="tab-daily"
                 >
                   Daily Entries
                 </TabsTrigger>
                 <TabsTrigger
                   value="monthly"
-                  className="rounded-none border-b-2 border-transparent data-[state=active]:border-foreground data-[state=active]:bg-transparent data-[state=active]:shadow-none px-0 pb-3 font-display text-base tracking-tight whitespace-nowrap"
+                  indicatorClassName="absolute inset-x-0 bottom-0 h-[2px] bg-foreground"
+                  className="rounded-none bg-transparent px-0 pb-3 font-display text-base tracking-tight whitespace-nowrap"
                   data-testid="tab-monthly"
                 >
                   Monthly Summary
                 </TabsTrigger>
                 <TabsTrigger
                   value="yearly"
-                  className="rounded-none border-b-2 border-transparent data-[state=active]:border-foreground data-[state=active]:bg-transparent data-[state=active]:shadow-none px-0 pb-3 font-display text-base tracking-tight whitespace-nowrap"
+                  indicatorClassName="absolute inset-x-0 bottom-0 h-[2px] bg-foreground"
+                  className="rounded-none bg-transparent px-0 pb-3 font-display text-base tracking-tight whitespace-nowrap"
                   data-testid="tab-yearly"
                 >
                   Yearly Summary
                 </TabsTrigger>
                 <TabsTrigger
                   value="debts"
-                  className="rounded-none border-b-2 border-transparent data-[state=active]:border-foreground data-[state=active]:bg-transparent data-[state=active]:shadow-none px-0 pb-3 font-display text-base tracking-tight whitespace-nowrap"
+                  indicatorClassName="absolute inset-x-0 bottom-0 h-[2px] bg-foreground"
+                  className="rounded-none bg-transparent px-0 pb-3 font-display text-base tracking-tight whitespace-nowrap"
                   data-testid="tab-debts"
                 >
                   IOUs & Debts
@@ -400,23 +453,27 @@ export default function Dashboard() {
             <TabsContent value="daily" className="mt-6">
               <DailyEntriesTab
                 entries={entries}
+                loading={entriesLoading}
+                error={!!entriesQ.error}
                 categories={categories}
+                onAdd={() => { setEditing(null); setAddOpen(true); }}
                 onEdit={(e) => { setEditing(e); setAddOpen(true); }}
                 onDeleted={refreshAll}
+                lastAddedId={lastAddedId}
               />
             </TabsContent>
             <TabsContent value="monthly" className="mt-6">
-              <MonthlySummaryTab monthly={monthly} year={year} month={month} />
+              <MonthlySummaryTab monthly={monthly} year={year} month={month} loading={overviewLoading} />
             </TabsContent>
             <TabsContent value="yearly" className="mt-6">
-              <YearlySummaryTab yearly={yearly} fyStart={fyStart} />
+              <YearlySummaryTab yearly={yearly} fyStart={fyStart} loading={overviewLoading} />
             </TabsContent>
             <TabsContent value="debts" className="mt-6">
               <DebtsTab 
                 debts={debts}
                 onAdd={() => { setEditingDebt(null); setDebtAddOpen(true); }}
                 onEdit={(d) => { setEditingDebt(d); setDebtAddOpen(true); }}
-                onDelete={handleDeleteDebt}
+                onDelete={(d) => setDebtToDelete(d)}
                 onSettle={(d) => { setDebtToSettle(d); setSettleDebtOpen(true); }}
               />
             </TabsContent>
@@ -428,8 +485,16 @@ export default function Dashboard() {
         open={addOpen}
         onOpenChange={setAddOpen}
         categories={categories}
+        entries={entries}
         editing={editing}
-        onSaved={(savedData) => { setAddOpen(false); setEditing(null); refreshAll(savedData); }}
+        onSaved={(savedData, keepOpen = false) => {
+          if (savedData?.id) setLastAddedId(savedData.id);
+          if (!keepOpen) {
+            setAddOpen(false);
+            setEditing(null);
+          }
+          refreshAll(savedData);
+        }}
       />
       <CategoriesManager
         open={catOpen}
@@ -480,6 +545,17 @@ export default function Dashboard() {
         debt={debtToSettle}
         onConfirm={handleSettleDebt}
         categories={categories}
+      />
+
+      <ConfirmDialog
+        open={!!debtToDelete}
+        onOpenChange={(o) => { if (!o) setDebtToDelete(null); }}
+        title="Delete this IOU?"
+        description={debtToDelete ? `The IOU with ${debtToDelete.person_name} will be removed. This can't be undone.` : undefined}
+        confirmLabel="Delete"
+        destructive
+        onConfirm={handleDeleteDebt}
+        testId="delete-debt-dialog"
       />
 
       <AIChatAssistant />
