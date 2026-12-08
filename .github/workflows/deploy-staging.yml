@@ -1,0 +1,92 @@
+name: Deploy API to staging
+
+# Push to the `staging` branch => test -> build image -> deploy to the EC2 host.
+on:
+  push:
+    branches: [staging]
+    paths: ["app/backend/**", "deploy/**", ".github/workflows/deploy-staging.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: app/backend } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11", cache: pip, cache-dependency-path: app/backend/requirements.txt }
+      - run: pip install -r requirements.txt pytest
+      - run: python -m pytest -q -m "not live"
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions: { contents: read, packages: write }
+    outputs:
+      image: ${{ steps.meta.outputs.image }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: meta
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          echo "image=ghcr.io/${owner}/ledger-api:sha-${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
+          echo "latest=ghcr.io/${owner}/ledger-api:staging" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
+      - uses: docker/build-push-action@v6
+        with:
+          context: app/backend
+          platforms: linux/arm64          # t4g (Graviton) instance
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.image }}
+            ${{ steps.meta.outputs.latest }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: staging                  # add "required reviewers" here if you want a manual approval gate
+    permissions: { contents: read, id-token: write }   # id-token = OIDC, no AWS keys stored in GitHub
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Upload deploy bundle
+        run: aws s3 sync deploy/ "s3://${{ vars.BACKUP_BUCKET }}/deploy/" --delete --only-show-errors
+      - name: Run deploy on the server (SSM)
+        env:
+          IMAGE: ${{ needs.build.outputs.image }}
+          BUCKET: ${{ vars.BACKUP_BUCKET }}
+        run: |
+          set -euo pipefail
+          cmd_id=$(aws ssm send-command \
+            --document-name AWS-RunShellScript \
+            --targets "Key=tag:App,Values=ledger-staging" \
+            --comment "deploy ${GITHUB_SHA::12}" \
+            --timeout-seconds 900 \
+            --parameters "commands=[\"aws s3 sync s3://${BUCKET}/deploy/ /opt/ledger/ --only-show-errors\",\"chmod +x /opt/ledger/*.sh\",\"/opt/ledger/deploy.sh ${IMAGE}\"]" \
+            --query Command.CommandId --output text)
+          echo "SSM command: $cmd_id"
+          iid=$(aws ec2 describe-instances --filters "Name=tag:App,Values=ledger-staging" "Name=instance-state-name,Values=running" \
+                --query 'Reservations[0].Instances[0].InstanceId' --output text)
+          for i in $(seq 1 90); do
+            status=$(aws ssm get-command-invocation --command-id "$cmd_id" --instance-id "$iid" --query Status --output text 2>/dev/null || echo Pending)
+            case "$status" in Success|Failed|Cancelled|TimedOut) break;; esac
+            sleep 10
+          done
+          aws ssm get-command-invocation --command-id "$cmd_id" --instance-id "$iid" \
+            --query '[StandardOutputContent,StandardErrorContent]' --output text | tail -60
+          [ "$status" = "Success" ]

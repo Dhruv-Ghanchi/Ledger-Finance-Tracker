@@ -1,0 +1,5 @@
+asyncpg
+httpx
+openpyxl
+aiosmtpd
+cryptography

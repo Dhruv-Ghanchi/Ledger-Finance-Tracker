@@ -1,0 +1,13 @@
+{
+  "name": "ledger-sandbox",
+  "private": true,
+  "description": "Ledger sandbox E2E: Firebase Auth emulator + Playwright web checks",
+  "scripts": {
+    "emulator": "firebase emulators:start --only auth --project ledger-finance-app-49bdc",
+    "web": "node web_e2e.js"
+  },
+  "dependencies": {
+    "firebase-tools": "^14.27.0",
+    "playwright": "1.56"
+  }
+}

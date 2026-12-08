@@ -20,12 +20,12 @@ Ledger is an AI-powered platform for tracking personal and business finances —
 
 **AI-Powered**
 - 🤖 **KOIN AI Co-pilot** — chat naturally ("log ₹500 on groceries", "how much did I spend on food this month?") and KOIN logs entries or answers from your real data
-- 📷 **Smart Receipt Scanning** — photograph a receipt or upload a bank statement; amount, date, category, and vendor are extracted automatically
+- 📷 **Smart Receipt Scanning** — photograph a receipt or upload a bank statement (PDF, CSV or XLSX); amount, date, vendor and category are extracted, with merchants such as Swiggy, Zomato, Uber and Blinkit matched to your own categories. Uploaded documents are sent to Google Gemini for extraction
 - 📄 **Professional PDF Invoices** — generate itemized monthly/yearly statements in one click
 
 **Core Tracking**
 - 💼 **Personal & Business Scopes** — two fully separated ledgers, one account
-- 🤝 **IOUs & Debts** — track who owes who, settle partially or in full
+- 🤝 **IOUs & Debts** — track who owes who and mark debts settled
 - 📊 **Live Dashboards** — income vs. expense trends, category breakdowns, net worth over time
 - 🇮🇳 **Indian Financial Year Native** — April–March FY handling built in, not bolted on
 - 🗂️ **Unlimited Custom Categories** — 11 smart defaults, add as many as you need
@@ -58,17 +58,17 @@ Ledger is an AI-powered platform for tracking personal and business finances —
 |---|---|
 | **Web frontend** | React 19, Tailwind CSS, shadcn/ui, Recharts |
 | **Mobile** | Flutter (Android + iOS), Riverpod |
-| **Backend** | FastAPI (Python), Motor (async MongoDB driver) |
-| **Database** | MongoDB Atlas |
+| **Backend** | FastAPI (Python), SQLAlchemy 2 (async, asyncpg), Alembic migrations |
+| **Database** | PostgreSQL 16 |
 | **Auth** | Firebase Authentication |
 | **Payments** | Razorpay |
 | **AI** | Google Gemini (primary), Groq (fallback) |
-| **Deployment** | Vercel (web), Render (API), MongoDB Atlas (data) |
+| **Deployment** | Vercel (web); API + Postgres on AWS staging (single EC2 host, Docker Compose, Caddy), deployed by GitHub Actions. See [docs/aws-staging-deployment-plan.md](docs/aws-staging-deployment-plan.md) |
 
 ## 🚀 Local Development
 
 ### Prerequisites
-Node.js 18+, Python 3.11+, a MongoDB connection, a Firebase project, and (optionally) Razorpay + Gemini API keys.
+Node.js 18+, Python 3.11+, PostgreSQL 16 (local or Docker), a Firebase project, and (optionally) Razorpay + Gemini API keys.
 
 ### Backend
 ```bash
@@ -76,7 +76,8 @@ cd app/backend
 python -m venv venv
 source venv/bin/activate   # Windows: venv\Scripts\activate
 pip install -r requirements.txt
-cp .env.example .env       # fill in your Mongo URL, Firebase creds, Razorpay & Gemini keys
+cp .env.example .env       # fill in DATABASE_URL, Firebase creds, Razorpay & Gemini keys
+alembic upgrade head       # create / update the schema
 uvicorn main:app --reload --port 8000
 ```
 
@@ -92,6 +93,9 @@ npm start
 ```bash
 cd app/mobile
 flutter pub get
+# Debug builds default to http://10.0.2.2:8000/api (local backend on the Android emulator).
+# Release builds must pass the API URL:
+#   flutter build apk --release --dart-define=BACKEND_URL=https://<api-host>/api
 flutter run
 ```
 
@@ -102,6 +106,8 @@ app/
 ├── backend/    FastAPI service — auth, entries, subscriptions, AI chat, invoices
 ├── frontend/   React web app
 └── mobile/     Flutter app (Android + iOS)
+deploy/         Docker Compose, Caddy, backup and deploy scripts for AWS staging
+docs/           Deployment plans and session handoff
 ```
 
 ## 🤝 Contributing
