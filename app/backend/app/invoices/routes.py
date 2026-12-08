@@ -3,6 +3,7 @@ from fastapi.responses import StreamingResponse
 from typing import List, Optional
 from pydantic import BaseModel
 from datetime import datetime, timezone
+from decimal import Decimal
 import uuid
 import io
 from reportlab.lib.pagesizes import A4
@@ -15,10 +16,12 @@ from reportlab.graphics.shapes import Drawing
 from reportlab.graphics.charts.piecharts import Pie
 from reportlab.graphics.charts.barcharts import VerticalBarChart
 from reportlab.lib.colors import HexColor
+from sqlalchemy import select
 
 from app.auth.firebase import get_current_user, CurrentUser
 from app.subscriptions.checker import require_premium
 from app.core.db import db
+from app.core.models import EntryRecord, UserRecord, row_to_dict
 
 router = APIRouter(prefix="/api/invoices", tags=["invoices"])
 
@@ -27,19 +30,26 @@ def format_inr(rupees: float) -> str:
 
 async def get_user_entries(user_id: str, fy_start: int, scope: Optional[str] = None):
     """Get entries for a financial year"""
-    q = {"user_id": user_id, "$or": [
-        {"date": {"$gte": f"{fy_start:04d}-04-01", "$lte": f"{fy_start:04d}-12-31"}},
-        {"date": {"$gte": f"{fy_start+1:04d}-01-01", "$lte": f"{fy_start+1:04d}-03-31"}}
-    ]}
+    statement = select(EntryRecord).where(
+        EntryRecord.user_id == user_id,
+        EntryRecord.entry_date >= datetime(fy_start, 4, 1).date(),
+        EntryRecord.entry_date < datetime(fy_start + 1, 4, 1).date(),
+    )
     if scope:
-        q["scope"] = scope
-    docs = await db.db.entries.find(q, {"_id": 0}).sort("date", 1).to_list(100000)
-    return docs
+        statement = statement.where(EntryRecord.scope == scope)
+    async with db.session() as session:
+        records = (
+            await session.scalars(
+                statement.order_by(EntryRecord.entry_date.asc()).limit(100000)
+            )
+        ).all()
+    return [row_to_dict(record) for record in records]
 
 async def get_user_info(user_id: str):
     """Get user info for invoice"""
-    user = await db.db.users.find_one({"firebase_uid": user_id}, {"_id": 0})
-    return user
+    async with db.session() as session:
+        user = await session.get(UserRecord, user_id)
+    return row_to_dict(user) if user else None
 
 def build_invoice_pdf(user, entries, fy_start, scope=None):
     """Build a branded PDF invoice"""
@@ -174,10 +184,22 @@ def build_invoice_pdf(user, entries, fy_start, scope=None):
     
     # ========== SUMMARY CARDS ==========
     # Calculate totals
-    personal_income = sum(e["amount"] for e in entries if e["scope"] == "personal" and e["type"] == "income")
-    personal_expense = sum(e["amount"] for e in entries if e["scope"] == "personal" and e["type"] == "expense")
-    business_income = sum(e["amount"] for e in entries if e["scope"] == "business" and e["type"] == "income")
-    business_expense = sum(e["amount"] for e in entries if e["scope"] == "business" and e["type"] == "expense")
+    personal_income = sum(
+        (Decimal(str(e["amount"])) for e in entries if e["scope"] == "personal" and e["type"] == "income"),
+        Decimal("0.00"),
+    )
+    personal_expense = sum(
+        (Decimal(str(e["amount"])) for e in entries if e["scope"] == "personal" and e["type"] == "expense"),
+        Decimal("0.00"),
+    )
+    business_income = sum(
+        (Decimal(str(e["amount"])) for e in entries if e["scope"] == "business" and e["type"] == "income"),
+        Decimal("0.00"),
+    )
+    business_expense = sum(
+        (Decimal(str(e["amount"])) for e in entries if e["scope"] == "business" and e["type"] == "expense"),
+        Decimal("0.00"),
+    )
     
     total_income = personal_income + business_income
     total_expense = personal_expense + business_expense
@@ -264,8 +286,10 @@ def build_invoice_pdf(user, entries, fy_start, scope=None):
         if scope == "expense" and e["type"] != "expense":
             continue
         key = f"{e['scope']} - {e['category']}"
-        cat_map[key] = cat_map.get(key, {"income": 0, "expense": 0})
-        cat_map[key][e["type"]] += e["amount"]
+        cat_map[key] = cat_map.get(
+            key, {"income": Decimal("0.00"), "expense": Decimal("0.00")}
+        )
+        cat_map[key][e["type"]] += Decimal(str(e["amount"]))
     
     if cat_map:
         cat_rows = [["Category", "Scope", "Income", "Expense", "Net"]]
@@ -351,15 +375,15 @@ async def download_invoice(
 @router.get("/history")
 async def list_invoices(current_user: CurrentUser = Depends(get_current_user)):
     """List available financial years for invoice generation"""
-    # Get distinct years from entries
-    pipeline = [
-        {"$match": {"user_id": current_user.firebase_uid}},
-        {"$project": {"year": {"$substr": ["$date", 0, 4]}}},
-        {"$group": {"_id": "$year"}},
-        {"$sort": {"_id": -1}}
-    ]
-    result = await db.db.entries.aggregate(pipeline).to_list(100)
-    years = [int(r["_id"]) for r in result if r["_id"].isdigit()]
+    async with db.session() as session:
+        entry_dates = (
+            await session.scalars(
+                select(EntryRecord.entry_date)
+                .where(EntryRecord.user_id == current_user.firebase_uid)
+                .distinct()
+            )
+        ).all()
+    years = {entry_date.year for entry_date in entry_dates}
     
     # Convert to FY format (Apr-Mar)
     fy_years = set()
@@ -368,4 +392,4 @@ async def list_invoices(current_user: CurrentUser = Depends(get_current_user)):
         # For simplicity, return the year as FY start
         fy_years.add(y)
     
-    return {"financial_years": sorted(list(fy_years), reverse=True)}
+    return {"financial_years": sorted(fy_years, reverse=True)}

@@ -6,10 +6,13 @@ ROOT_DIR = Path(__file__).parent.parent.parent
 load_dotenv(ROOT_DIR / '.env')
 
 class Settings:
-    MONGO_URL = os.environ.get("MONGO_URL", "mongodb://localhost:27017")
-    DB_NAME = os.environ.get("DB_NAME", "finance_tracker")
-    CORS_ORIGINS = os.environ.get("CORS_ORIGINS", "*")
     ENVIRONMENT = os.environ.get("ENVIRONMENT", "development")
+    DATABASE_URL = os.environ.get("DATABASE_URL")
+    if not DATABASE_URL and ENVIRONMENT != "production":
+        DATABASE_URL = "sqlite+aiosqlite:///./ledger.db"
+    ATLAS_MONGO_URL = os.environ.get("ATLAS_MONGO_URL", "")
+    ATLAS_DB_NAME = os.environ.get("ATLAS_DB_NAME", "finance_tracker")
+    CORS_ORIGINS = os.environ.get("CORS_ORIGINS", "*")
     
     FIREBASE_CREDENTIALS = os.environ.get("FIREBASE_CREDENTIALS") # Should be a path to JSON or JSON string
     

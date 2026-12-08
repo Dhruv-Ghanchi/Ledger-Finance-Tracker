@@ -10,10 +10,12 @@ from datetime import datetime, timezone, timedelta
 
 import pytest
 import httpx
+from sqlalchemy import delete
 
 from conftest import run_async, TEST_UID
 from app.auth.firebase import get_current_user, CurrentUser
 from app.core.db import db
+from app.core.models import CategoryRecord, PromoCodeRecord, UserRecord
 from app.subscriptions.checker import has_premium_access
 from main import app
 
@@ -27,34 +29,32 @@ def add_days_iso(days):
 
 
 async def set_user_plan(plan, **extra):
-    doc = {
-        "firebase_uid": TEST_UID,
-        "email": "premium@example.com",
-        "plan": plan,
-        "subscription_status": "free",
-        "subscription_expiry": None,
-        "trial_start": None,
-        "trial_end": None,
-    }
-    doc.update(extra)
-    await db.db.users.update_one(
-        {"firebase_uid": doc["firebase_uid"]}, {"$set": doc}, upsert=True
-    )
+    async with db.session() as session:
+        user = await session.get(UserRecord, TEST_UID)
+        if user is None:
+            user = UserRecord(firebase_uid=TEST_UID, email="premium@example.com")
+            session.add(user)
+        user.plan = plan
+        user.subscription_status = "free"
+        user.subscription_expiry = None
+        user.trial_start = None
+        user.trial_end = None
+        for key, value in extra.items():
+            if isinstance(value, str) and key in (
+                "subscription_expiry",
+                "trial_start",
+                "trial_end",
+            ):
+                value = datetime.fromisoformat(value)
+            setattr(user, key, value)
+        await session.commit()
 
 
 async def clear_test_user():
-    await db.db.users.delete_one({"firebase_uid": TEST_UID})
-    await db.db.categories.delete_many({"user_id": TEST_UID})
-
-
-@pytest.fixture()
-def connected_db():
-    """Connect MongoDB once per test on the shared loop."""
-    if db.db is None:
-        db.connect()
-    run_async(clear_test_user())
-    yield db.db
-    run_async(clear_test_user())
+    async with db.session() as session:
+        await session.execute(delete(CategoryRecord).where(CategoryRecord.user_id == TEST_UID))
+        await session.execute(delete(UserRecord).where(UserRecord.firebase_uid == TEST_UID))
+        await session.commit()
 
 
 @pytest.fixture()
@@ -138,9 +138,16 @@ def test_free_user_cannot_delete_category(any_user_client):
     run_async(set_user_plan("free"))
 
     async def insert_cat():
-        cat = {"id": "cat-1", "user_id": TEST_UID, "name": "Coffee", "type": "expense", "is_preset": False}
-        await db.db.categories.insert_one(cat)
-        return cat["id"]
+        async with db.session() as session:
+            session.add(CategoryRecord(
+                id="cat-1",
+                user_id=TEST_UID,
+                name="Coffee",
+                category_type="expense",
+                is_preset=False,
+            ))
+            await session.commit()
+        return "cat-1"
 
     cat_id = run_async(insert_cat())
     r = run_async(any_user_client.delete(f"/api/categories/{cat_id}"))
@@ -175,6 +182,51 @@ def test_sync_new_user_gets_6_month_trial(any_user_client):
     assert data["plan"] == "trial"
     assert data["subscription_status"] == "trial"
     assert data["trial_end"] > now_iso()
+
+
+def test_sync_applies_promo_code_during_first_account_creation(any_user_client):
+    run_async(clear_test_user())
+
+    async def seed_promo():
+        async with db.session() as session:
+            session.add(
+                PromoCodeRecord(
+                    code="SIGNUPTEST",
+                    plan="lifetimefree",
+                    active=True,
+                    max_redemptions=1,
+                    redeemed_count=0,
+                )
+            )
+            await session.commit()
+
+    run_async(seed_promo())
+    response = run_async(
+        any_user_client.post(
+            "/api/users/sync",
+            json={"promo_code": "signuptest"},
+        )
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["promo_status"] == "applied"
+    assert data["plan"] == "lifetimefree"
+    assert data["promo_used"] is True
+
+
+def test_sync_reports_invalid_signup_promo(any_user_client):
+    run_async(clear_test_user())
+    response = run_async(
+        any_user_client.post(
+            "/api/users/sync",
+            json={"promo_code": "NOTREAL"},
+        )
+    )
+
+    assert response.status_code == 200
+    assert response.json()["promo_status"] == "invalid"
+    assert response.json()["plan"] == "trial"
 
 
 def test_sync_existing_free_user_gets_one_time_trial(any_user_client):

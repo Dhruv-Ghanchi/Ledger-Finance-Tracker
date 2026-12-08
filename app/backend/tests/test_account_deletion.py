@@ -1,8 +1,18 @@
 """Tests for DELETE /api/users/me — full account + data purge."""
 import pytest
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from decimal import Decimal
+from sqlalchemy import delete, func, select
 
 from app.core.db import db
+from app.core.models import (
+    CategoryRecord,
+    DebtRecord,
+    EntryRecord,
+    PaymentRecord,
+    SubscriptionRecord,
+    UserRecord,
+)
 import app.users.routes as users_routes
 from conftest import TEST_UID, run_async
 
@@ -17,29 +27,63 @@ def _no_real_firebase_delete(monkeypatch):
 
 
 async def _seed_all_collections(uid=TEST_UID):
-    now = datetime.now(timezone.utc).isoformat()
-    await db.db.entries.insert_one({"id": "e1", "user_id": uid, "amount": 100, "created_at": now})
-    await db.db.categories.insert_one({"id": "c1", "user_id": uid, "name": "Test", "type": "expense"})
-    await db.db.debts.insert_one({"id": "d1", "user_id": uid, "amount": 50, "status": "pending"})
-    await db.db.subscriptions.insert_one({"id": "s1", "user_id": uid, "status": "active", "razorpay_subscription_id": None})
-    await db.db.payments.insert_one({"id": "p1", "user_id": uid, "amount": 999})
+    async with db.session() as session:
+        session.add_all([
+            EntryRecord(
+                id="e1", user_id=uid, entry_date=date.today(), amount=Decimal("100"),
+                entry_type="expense", scope="personal", category="Test",
+            ),
+            CategoryRecord(
+                id="c1", user_id=uid, name="Test", category_type="expense",
+            ),
+            DebtRecord(
+                id="d1", user_id=uid, person_name="Test", amount=Decimal("50"),
+                debt_type="to_pay", expected_date=date.today(), status="pending",
+            ),
+            SubscriptionRecord(
+                id="s1", user_id=uid, plan="monthly", status="active",
+            ),
+            PaymentRecord(
+                id="p1", user_id=uid, razorpay_payment_id="pay-p1", amount=999,
+                status="captured",
+            ),
+        ])
+        await session.commit()
 
 
 async def _cleanup_all(uid=TEST_UID):
-    for collection in ("entries", "categories", "debts", "subscriptions", "payments"):
-        await db.db[collection].delete_many({"user_id": uid})
-    await db.db.users.delete_one({"firebase_uid": uid})
+    async with db.session() as session:
+        for model in (
+            EntryRecord,
+            CategoryRecord,
+            DebtRecord,
+            SubscriptionRecord,
+            PaymentRecord,
+        ):
+            await session.execute(delete(model).where(model.user_id == uid))
+        await session.execute(delete(UserRecord).where(UserRecord.firebase_uid == uid))
+        await session.commit()
 
 
 async def _count_all(uid=TEST_UID):
-    return {
-        "entries": await db.db.entries.count_documents({"user_id": uid}),
-        "categories": await db.db.categories.count_documents({"user_id": uid}),
-        "debts": await db.db.debts.count_documents({"user_id": uid}),
-        "subscriptions": await db.db.subscriptions.count_documents({"user_id": uid}),
-        "payments": await db.db.payments.count_documents({"user_id": uid}),
-        "users": await db.db.users.count_documents({"firebase_uid": uid}),
-    }
+    async with db.session() as session:
+        counts = {}
+        for name, model in (
+            ("entries", EntryRecord),
+            ("categories", CategoryRecord),
+            ("debts", DebtRecord),
+            ("subscriptions", SubscriptionRecord),
+            ("payments", PaymentRecord),
+        ):
+            counts[name] = await session.scalar(
+                select(func.count()).select_from(model).where(model.user_id == uid)
+            )
+        counts["users"] = await session.scalar(
+            select(func.count())
+            .select_from(UserRecord)
+            .where(UserRecord.firebase_uid == uid)
+        )
+    return counts
 
 
 def test_delete_account_purges_every_collection(client, _no_real_firebase_delete):

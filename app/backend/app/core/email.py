@@ -1,5 +1,4 @@
 import asyncio
-import base64
 import logging
 import smtplib
 from email.message import EmailMessage
@@ -50,7 +49,7 @@ def _send_sync(
 
     for filename, payload, mime_type in attachments or []:
         msg.add_attachment(
-            base64.b64encode(payload),
+            payload,
             maintype=mime_type.split("/")[0],
             subtype=mime_type.split("/")[1] if "/" in mime_type else "octet-stream",
             filename=filename,

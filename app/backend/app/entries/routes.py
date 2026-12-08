@@ -1,14 +1,17 @@
 from fastapi import APIRouter, Depends, Query, HTTPException, UploadFile, File
 from fastapi.responses import StreamingResponse
 from typing import List, Optional, Literal
-from pydantic import BaseModel, ConfigDict, Field, field_validator
-from datetime import datetime, timezone
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from datetime import date, datetime, timezone
+from decimal import Decimal
 import uuid
 import io
 import csv
 import re
 import tempfile
 import os
+import asyncio
+import logging
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment
 from reportlab.lib import colors
@@ -17,10 +20,18 @@ from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, 
 from reportlab.lib.styles import getSampleStyleSheet
 
 import numpy as np
+from sqlalchemy import select
 
 from app.auth.firebase import get_current_user, CurrentUser
 from app.subscriptions.checker import require_premium
 from app.core.db import db
+from app.core.money import json_numbers, parse_rupees, validate_rupee_amount
+from app.core.models import EntryRecord, UserRecord, row_to_dict
+from app.entries import importer, categorize
+from app.core.models import CategoryRecord
+
+logger = logging.getLogger(__name__)
+IMPORT_MAX_BYTES = 10 * 1024 * 1024
 
 router = APIRouter(prefix="/api", tags=["entries"])
 
@@ -32,15 +43,15 @@ def _check_date_str(v: str) -> str:
     if not _DATE_RE.match(v):
         raise ValueError("date must be in YYYY-MM-DD format")
     try:
-        datetime.strptime(v, "%Y-%m-%d")
+        parsed = datetime.strptime(v, "%Y-%m-%d")
     except ValueError:
         raise ValueError("date is not a valid calendar date")
+    if not 1900 <= parsed.year <= 2100:
+        raise ValueError("date must be between 1900 and 2100")
     return v
 
 def _check_positive_amount(v: float) -> float:
-    if v <= 0:
-        raise ValueError("amount must be greater than 0")
-    return v
+    return validate_rupee_amount(v)
 
 class Entry(BaseModel):
     model_config = ConfigDict(extra="ignore")
@@ -50,8 +61,11 @@ class Entry(BaseModel):
     amount: float
     type: Literal["income", "expense"]
     scope: Literal["personal", "business"]
-    category: str
-    note: Optional[str] = ""
+    category: str = Field(min_length=1, max_length=60)
+    note: Optional[str] = Field(default="", max_length=500)
+
+    _validate_date = field_validator("date")(_check_date_str)
+    _validate_amount = field_validator("amount")(_check_positive_amount)
 
 class BulkConfirmRequest(BaseModel):
     entries: List[Entry]
@@ -62,8 +76,8 @@ class EntryCreate(BaseModel):
     amount: float
     type: Literal["income", "expense"]
     scope: Literal["personal", "business"]
-    category: str
-    note: Optional[str] = ""
+    category: str = Field(min_length=1, max_length=60)
+    note: Optional[str] = Field(default="", max_length=500)
 
     _validate_date = field_validator("date")(_check_date_str)
     _validate_amount = field_validator("amount")(_check_positive_amount)
@@ -73,8 +87,8 @@ class EntryUpdate(BaseModel):
     amount: Optional[float] = None
     type: Optional[Literal["income", "expense"]] = None
     scope: Optional[Literal["personal", "business"]] = None
-    category: Optional[str] = None
-    note: Optional[str] = None
+    category: Optional[str] = Field(default=None, min_length=1, max_length=60)
+    note: Optional[str] = Field(default=None, max_length=500)
 
     @field_validator("date")
     @classmethod
@@ -96,27 +110,48 @@ def build_entries_query(
     scope: Optional[str] = None,
     type: Optional[str] = None,
 ):
-    q = {"user_id": user_id}
-    if year and month:
-        q["date"] = {"$regex": f"^{year:04d}-{month:02d}"}
-    elif year:
-        q["date"] = {"$regex": f"^{year:04d}"}
-    elif fy_start:
-        q = {"$and": [{"user_id": user_id}, {"$or": [
-            {"date": {"$gte": f"{fy_start:04d}-04-01", "$lte": f"{fy_start:04d}-12-31"}},
-            {"date": {"$gte": f"{fy_start+1:04d}-01-01", "$lte": f"{fy_start+1:04d}-03-31"}},
-        ]}]}
+    statement = select(EntryRecord).where(EntryRecord.user_id == user_id)
+    if month is not None and year is None:
+        raise HTTPException(status_code=422, detail="month requires year")
+    if fy_start is not None and (year is not None or month is not None):
+        raise HTTPException(status_code=422, detail="fy_start cannot be combined with year or month")
+    if year is not None and month is not None:
+        if year < 1 or year > 9998:
+            raise HTTPException(status_code=422, detail="year is out of range")
+        if month < 1 or month > 12:
+            raise HTTPException(status_code=422, detail="month must be between 1 and 12")
+        start = date(year, month, 1)
+        end = date(year + (month == 12), month % 12 + 1, 1)
+        statement = statement.where(EntryRecord.entry_date >= start, EntryRecord.entry_date < end)
+    elif year is not None:
+        if year < 1 or year > 9998:
+            raise HTTPException(status_code=422, detail="year is out of range")
+        statement = statement.where(
+            EntryRecord.entry_date >= date(year, 1, 1),
+            EntryRecord.entry_date < date(year + 1, 1, 1),
+        )
+    elif fy_start is not None:
+        if fy_start < 1 or fy_start > 9998:
+            raise HTTPException(status_code=422, detail="fy_start is out of range")
+        statement = statement.where(
+            EntryRecord.entry_date >= date(fy_start, 4, 1),
+            EntryRecord.entry_date < date(fy_start + 1, 4, 1),
+        )
     if scope:
-        if "$and" in q:
-            q["$and"].append({"scope": scope})
-        else:
-            q["scope"] = scope
+        statement = statement.where(EntryRecord.scope == scope)
     if type:
-        if "$and" in q:
-            q["$and"].append({"type": type})
-        else:
-            q["type"] = type
-    return q
+        statement = statement.where(EntryRecord.entry_type == type)
+    return statement
+
+
+async def fetch_entry_docs(statement, order_by=None, limit: int = 100000):
+    if order_by is not None:
+        statement = statement.order_by(order_by)
+    statement = statement.limit(limit)
+    async with db.session() as session:
+        records = (await session.scalars(statement)).all()
+    return [row_to_dict(record) for record in records]
+
 
 # ── CRUD routes ────────────────────────────────────────────────────────────────
 
@@ -128,18 +163,28 @@ async def list_entries(
     fy_start: Optional[int] = None,
     scope: Optional[str] = None,
     type: Optional[str] = None,
+    limit: int = Query(10000, ge=1, le=10000),
 ):
-    q = build_entries_query(current_user.firebase_uid, year, month, fy_start, scope, type)
-    docs = await db.db.entries.find(q, {"_id": 0}).sort("date", -1).to_list(10000)
+    statement = build_entries_query(current_user.firebase_uid, year, month, fy_start, scope, type)
+    docs = await fetch_entry_docs(statement, EntryRecord.entry_date.desc(), limit)
     return [Entry(**d) for d in docs]
 
 @router.post("/entries", response_model=Entry)
 async def create_entry(body: EntryCreate, current_user: CurrentUser = Depends(get_current_user)):
-    entry_dict = body.model_dump()
-    entry_dict["user_id"] = current_user.firebase_uid
-    entry = Entry(**entry_dict)
-    await db.db.entries.insert_one(entry.model_dump())
-    return entry
+    entry_record = EntryRecord(
+        id=str(uuid.uuid4()),
+        user_id=current_user.firebase_uid,
+        entry_date=date.fromisoformat(body.date),
+        amount=parse_rupees(body.amount),
+        entry_type=body.type,
+        scope=body.scope,
+        category=body.category,
+        note=body.note or "",
+    )
+    async with db.session() as session:
+        session.add(entry_record)
+        await session.commit()
+    return Entry(**row_to_dict(entry_record))
 
 @router.put("/entries/{entry_id}", response_model=Entry)
 async def update_entry(
@@ -147,26 +192,41 @@ async def update_entry(
     body: EntryUpdate,
     current_user: CurrentUser = Depends(get_current_user),
 ):
-    existing = await db.db.entries.find_one(
-        {"id": entry_id, "user_id": current_user.firebase_uid}, {"_id": 0}
-    )
-    if not existing:
-        raise HTTPException(status_code=404, detail="Not found")
     updates = {k: v for k, v in body.model_dump().items() if v is not None}
-    if updates:
-        await db.db.entries.update_one(
-            {"id": entry_id, "user_id": current_user.firebase_uid}, {"$set": updates}
+    async with db.session() as session:
+        entry_record = await session.scalar(
+            select(EntryRecord).where(
+                EntryRecord.id == entry_id,
+                EntryRecord.user_id == current_user.firebase_uid,
+            )
         )
-    doc = await db.db.entries.find_one(
-        {"id": entry_id, "user_id": current_user.firebase_uid}, {"_id": 0}
-    )
-    return Entry(**doc)
+        if not entry_record:
+            raise HTTPException(status_code=404, detail="Not found")
+        for key, value in updates.items():
+            if key == "date":
+                entry_record.entry_date = date.fromisoformat(value)
+            elif key == "type":
+                entry_record.entry_type = value
+            elif key == "amount":
+                entry_record.amount = parse_rupees(value)
+            else:
+                setattr(entry_record, key, value)
+        await session.commit()
+        return Entry(**row_to_dict(entry_record))
 
 @router.delete("/entries/{entry_id}")
 async def delete_entry(entry_id: str, current_user: CurrentUser = Depends(get_current_user)):
-    res = await db.db.entries.delete_one({"id": entry_id, "user_id": current_user.firebase_uid})
-    if res.deleted_count == 0:
-        raise HTTPException(status_code=404, detail="Not found")
+    async with db.session() as session:
+        entry_record = await session.scalar(
+            select(EntryRecord).where(
+                EntryRecord.id == entry_id,
+                EntryRecord.user_id == current_user.firebase_uid,
+            )
+        )
+        if not entry_record:
+            raise HTTPException(status_code=404, detail="Not found")
+        await session.delete(entry_record)
+        await session.commit()
     return {"ok": True}
 
 # ── Summary routes ─────────────────────────────────────────────────────────────
@@ -177,18 +237,21 @@ async def monthly_summary(
     month: int = Query(...),
     current_user: CurrentUser = Depends(get_current_user),
 ):
-    q = build_entries_query(current_user.firebase_uid, year=year, month=month)
-    docs = await db.db.entries.find(q, {"_id": 0}).to_list(10000)
+    statement = build_entries_query(current_user.firebase_uid, year=year, month=month)
+    docs = await fetch_entry_docs(statement, limit=10000)
     result = {
-        "personal": {"income": 0.0, "expense": 0.0, "by_category": {}},
-        "business": {"income": 0.0, "expense": 0.0, "by_category": {}},
+        "personal": {"income": Decimal("0.00"), "expense": Decimal("0.00"), "by_category": {}},
+        "business": {"income": Decimal("0.00"), "expense": Decimal("0.00"), "by_category": {}},
     }
     for d in docs:
         s = result[d["scope"]]
-        s[d["type"]] += d["amount"]
+        amount = Decimal(str(d["amount"]))
+        s[d["type"]] += amount
         key = d["category"]
-        s["by_category"].setdefault(key, {"income": 0.0, "expense": 0.0})
-        s["by_category"][key][d["type"]] += d["amount"]
+        s["by_category"].setdefault(
+            key, {"income": Decimal("0.00"), "expense": Decimal("0.00")}
+        )
+        s["by_category"][key][d["type"]] += amount
     for scope_key in ("personal", "business"):
         r = result[scope_key]
         r["net"] = r["income"] - r["expense"]
@@ -198,15 +261,15 @@ async def monthly_summary(
     }
     totals["net"] = totals["income"] - totals["expense"]
     result["totals"] = totals
-    return result
+    return json_numbers(result)
 
 @router.get("/summary/yearly")
 async def yearly_summary(
     fy_start: int = Query(...),
     current_user: CurrentUser = Depends(get_current_user),
 ):
-    q = build_entries_query(current_user.firebase_uid, fy_start=fy_start)
-    docs = await db.db.entries.find(q, {"_id": 0}).to_list(100000)
+    statement = build_entries_query(current_user.firebase_uid, fy_start=fy_start)
+    docs = await fetch_entry_docs(statement)
     months = []
     for i in range(12):
         m = ((3 + i) % 12) + 1
@@ -214,8 +277,8 @@ async def yearly_summary(
         months.append({"year": y, "month": m, "label": f"{y:04d}-{m:02d}"})
 
     per_month = {mm["label"]: {
-        "personal_income": 0.0, "personal_expense": 0.0,
-        "business_income": 0.0, "business_expense": 0.0,
+        "personal_income": Decimal("0.00"), "personal_expense": Decimal("0.00"),
+        "business_income": Decimal("0.00"), "business_expense": Decimal("0.00"),
     } for mm in months}
 
     for d in docs:
@@ -223,7 +286,7 @@ async def yearly_summary(
         if label not in per_month:
             continue
         key = f"{d['scope']}_{d['type']}"
-        per_month[label][key] += d["amount"]
+        per_month[label][key] += Decimal(str(d["amount"]))
 
     rows = []
     for mm in months:
@@ -236,10 +299,10 @@ async def yearly_summary(
         rows.append(row)
 
     totals = {
-        "personal_income": sum(r["personal_income"] for r in rows),
-        "personal_expense": sum(r["personal_expense"] for r in rows),
-        "business_income": sum(r["business_income"] for r in rows),
-        "business_expense": sum(r["business_expense"] for r in rows),
+        "personal_income": sum((r["personal_income"] for r in rows), Decimal("0.00")),
+        "personal_expense": sum((r["personal_expense"] for r in rows), Decimal("0.00")),
+        "business_income": sum((r["business_income"] for r in rows), Decimal("0.00")),
+        "business_expense": sum((r["business_expense"] for r in rows), Decimal("0.00")),
     }
     totals["personal_net"] = totals["personal_income"] - totals["personal_expense"]
     totals["business_net"] = totals["business_income"] - totals["business_expense"]
@@ -250,8 +313,8 @@ async def yearly_summary(
     return {
         "fy_start": fy_start,
         "fy_label": f"FY {fy_start}-{str(fy_start+1)[-2:]}",
-        "rows": rows,
-        "totals": totals,
+        "rows": json_numbers(rows),
+        "totals": json_numbers(totals),
     }
 
 # ── Export routes ──────────────────────────────────────────────────────────────
@@ -262,17 +325,21 @@ def build_range_query(
     end_date: Optional[str] = None,
     scope: Optional[str] = None,
 ):
-    q = {"user_id": user_id}
-    if start_date or end_date:
-        date_q = {}
-        if start_date:
-            date_q["$gte"] = start_date
-        if end_date:
-            date_q["$lte"] = end_date
-        q["date"] = date_q
+    statement = select(EntryRecord).where(EntryRecord.user_id == user_id)
+    try:
+        start = date.fromisoformat(start_date) if start_date else None
+        end = date.fromisoformat(end_date) if end_date else None
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Dates must use YYYY-MM-DD format") from exc
+    if start and end and start > end:
+        raise HTTPException(status_code=422, detail="start_date must be on or before end_date")
+    if start:
+        statement = statement.where(EntryRecord.entry_date >= start)
+    if end:
+        statement = statement.where(EntryRecord.entry_date <= end)
     if scope:
-        q["scope"] = scope
-    return q
+        statement = statement.where(EntryRecord.scope == scope)
+    return statement
 
 
 def build_export_query(
@@ -379,7 +446,7 @@ async def export_csv(
     end_date: Optional[str] = None,
 ):
     q = build_export_query(current_user.firebase_uid, fy_start, year, month, scope, start_date, end_date)
-    docs = await db.db.entries.find(q, {"_id": 0}).sort("date", 1).to_list(100000)
+    docs = await fetch_entry_docs(q, EntryRecord.entry_date.asc())
     return StreamingResponse(
         iter([_build_csv_bytes(docs)]),
         media_type="text/csv",
@@ -398,7 +465,7 @@ async def export_xlsx(
     end_date: Optional[str] = None,
 ):
     q = build_export_query(current_user.firebase_uid, fy_start, year, month, scope, start_date, end_date)
-    docs = await db.db.entries.find(q, {"_id": 0}).sort("date", 1).to_list(100000)
+    docs = await fetch_entry_docs(q, EntryRecord.entry_date.asc())
     payload = _build_xlsx_bytes(docs)
     return StreamingResponse(
         io.BytesIO(payload),
@@ -418,7 +485,7 @@ async def export_pdf(
     end_date: Optional[str] = None,
 ):
     q = build_export_query(current_user.firebase_uid, fy_start, year, month, scope, start_date, end_date)
-    docs = await db.db.entries.find(q, {"_id": 0}).sort("date", 1).to_list(100000)
+    docs = await fetch_entry_docs(q, EntryRecord.entry_date.asc())
     payload = _build_pdf_bytes(docs, scope)
     return StreamingResponse(
         io.BytesIO(payload),
@@ -430,7 +497,7 @@ async def export_pdf(
 @router.get("/export/email/{format}")
 async def export_email(
     format: Literal["xlsx", "pdf"],
-    email: str = Query(...),
+    email: EmailStr = Query(...),
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
     scope: Optional[str] = None,
@@ -443,9 +510,10 @@ async def export_email(
         raise HTTPException(status_code=400, detail="start_date and end_date are required for email delivery")
 
     q = build_range_query(current_user.firebase_uid, start_date, end_date, scope)
-    docs = await db.db.entries.find(q, {"_id": 0}).sort("date", 1).to_list(100000)
-
-    user = await db.db.users.find_one({"firebase_uid": current_user.firebase_uid}, {"_id": 0})
+    docs = await fetch_entry_docs(q, EntryRecord.entry_date.asc())
+    async with db.session() as session:
+        user_record = await session.get(UserRecord, current_user.firebase_uid)
+    user = row_to_dict(user_record) if user_record else None
 
     if format == "xlsx":
         payload = _build_xlsx_bytes(docs)
@@ -466,7 +534,7 @@ async def export_email(
 
     ok = await send_email(subject, email, body, attachments=[(filename, payload, media_type)])
     if not ok:
-        raise HTTPException(status_code=500, detail="Email could not be sent. SMTP may not be configured.")
+        raise HTTPException(status_code=503, detail="Email could not be sent right now. Please try again later.")
 
     return {"ok": True, "message": f"Report emailed to {email}"}
 
@@ -542,34 +610,6 @@ _WORD_TO_NUM = {
     "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90,
 }
 
-# Generic keyword → category map (no vendor-specific names).
-_CATEGORY_KEYWORDS: list[tuple[str, str]] = [
-    (r"restaurant|cafe|coffee|tea|food|dining|meal|bakery|dhaba|"
-     r"sweets|juice|pizza|burger|biryani|thali|snack|tiffin|canteen",
-     "Food & Dining"),
-    (r"grocery|supermarket|kirana|mart|general\s+store|provision|"
-     r"vegetable|fruit|dairy|milk|bread|rice|flour|oil|masala",
-     "Groceries"),
-    (r"pharmacy|medical|medicine|hospital|clinic|doctor|lab|diagnostic|"
-     r"chemist|drug|surgical|health|wellness|optical|dental|ayush",
-     "Healthcare"),
-    (r"petrol|fuel|diesel|auto|cab|taxi|uber|ola|bus|train|metro|toll|"
-     r"parking|tyre|service\s+center|garage|transport|travel|commute",
-     "Transport"),
-    (r"electricity|water|gas|broadband|internet|wifi|mobile|recharge|"
-     r"dth|cable|telecom|utility|maintenance",
-     "Utilities"),
-    (r"cloth|apparel|garment|fashion|shoes|footwear|textile|boutique|"
-     r"mall|showroom|retail|amazon|flipkart|myntra",
-     "Shopping"),
-    (r"school|college|university|tuition|coaching|course|book|stationery|"
-     r"library|education|institute|academy|fees",
-     "Education"),
-    (r"cinema|theatre|theater|movie|film|game|entertainment|event|concert|"
-     r"club|recreation|sport|gym|fitness",
-     "Entertainment"),
-]
-
 # ── Helpers ────────────────────────────────────────────────────────────────────
 
 def _make_tmp_path(suffix: str) -> str:
@@ -600,14 +640,10 @@ def _clean_ocr_text(text: str) -> str:
     return text.strip()
 
 
-def _infer_category(note: str, raw_text: str) -> str:
-    """Return the best-matching category from _CATEGORY_KEYWORDS.
-    Falls back to 'Other'. Pure regex — no API calls."""
-    haystack = (note + " " + raw_text[:600]).lower()
-    for pattern, category in _CATEGORY_KEYWORDS:
-        if re.search(pattern, haystack, re.IGNORECASE):
-            return category
-    return "Other"
+def _infer_category(note: str, raw_text: str = "", txn_type: str = "expense") -> str:
+    """Canonical category label from merchant names / keywords, or 'Other'.
+    Mapped onto the user's own category names later by categorize.resolve."""
+    return categorize.infer_label(f"{note} {raw_text[:600]}", txn_type)
 
 
 def _try_parse_date(groups, fmt: str):
@@ -1109,238 +1145,64 @@ def _ocr_receipt(tmp_path: str, suffix: str, tmp_clean_files: list) -> str:
 
 # ── Statement Parsing ──────────────────────────────────────────────────────────
 
-def _parse_bank_statement(tmp_path: str, ext: str) -> list[dict]:
-    """Parse a bank statement CSV/Excel file and extract standard fields."""
-    try:
-        if ext == ".csv":
-            df = pd.read_csv(tmp_path)
-        else:
-            df = pd.read_excel(tmp_path)
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Failed to read file: {e}")
-
-    # Standardize column names for fuzzy matching
-    df.columns = df.columns.str.lower().str.strip()
-    
-    # Identify key columns
-    date_col = None
-    desc_col = None
-    amount_col = None
-    type_col = None # credit/debit or deposit/withdrawal
-    credit_col = None
-    debit_col = None
-
-    for col in df.columns:
-        if not date_col and any(k in col for k in ["date", "txn date", "value date"]):
-            date_col = col
-        elif not desc_col and any(k in col for k in ["narration", "description", "particulars", "remarks"]):
-            desc_col = col
-        elif not credit_col and any(k in col for k in ["credit", "deposit"]):
-            credit_col = col
-        elif not debit_col and any(k in col for k in ["debit", "withdrawal"]):
-            debit_col = col
-        elif not amount_col and any(k in col for k in ["amount"]):
-            amount_col = col
-        elif not type_col and any(k in col for k in ["type", "dr/cr"]):
-            type_col = col
-
-    if not date_col or not desc_col:
-        raise HTTPException(status_code=422, detail="Could not identify Date and Description columns in the file.")
-
-    if not amount_col and not (credit_col and debit_col):
-         raise HTTPException(status_code=422, detail="Could not identify Amount or Credit/Debit columns in the file.")
-
-    results = []
-    
-    # Process each row
-    for _, row in df.iterrows():
-        # Skip empty rows
-        if pd.isna(row[date_col]):
-            continue
-            
-        try:
-            # Parse Date
-            dt = pd.to_datetime(row[date_col], format="mixed", dayfirst=True)
-            date_str = dt.strftime("%Y-%m-%d")
-        except Exception:
-            continue # Skip invalid date rows
-
-        # Parse Description
-        note = str(row[desc_col]).strip() if pd.notna(row[desc_col]) else "Bank Transaction"
-
-        # Parse Amount and Type
-        amount = 0.0
-        txn_type = "expense"
-        
-        if credit_col and debit_col:
-            cred = row[credit_col]
-            deb = row[debit_col]
-            
-            if pd.notna(cred) and str(cred).strip() and float(str(cred).replace(",", "")) > 0:
-                amount = float(str(cred).replace(",", ""))
-                txn_type = "income"
-            elif pd.notna(deb) and str(deb).strip() and float(str(deb).replace(",", "")) > 0:
-                amount = float(str(deb).replace(",", ""))
-                txn_type = "expense"
-        elif amount_col:
-            val = row[amount_col]
-            if pd.notna(val):
-                val_float = float(str(val).replace(",", ""))
-                amount = abs(val_float)
-                
-                # Determine type
-                if type_col and pd.notna(row[type_col]):
-                    t_str = str(row[type_col]).lower()
-                    if "cr" in t_str or "credit" in t_str or "deposit" in t_str:
-                        txn_type = "income"
-                    else:
-                        txn_type = "expense"
-                else:
-                     # If amount is negative, assume expense. If positive, assume income (or vice versa depending on bank, this is a fallback)
-                     if val_float < 0:
-                         txn_type = "expense"
-                     else:
-                         # Without dr/cr col, we have to guess or assume expense. Let's assume expense for absolute amounts.
-                         txn_type = "expense"
-                         
-        if amount == 0:
-             continue # Skip zero amount rows
-             
-        category = _infer_category(note, "")
-        
-        results.append({
-            "id": str(uuid.uuid4()),
-            "date": date_str,
-            "amount": amount,
-            "type": txn_type,
-            "scope": "personal",
-            "category": category,
-            "note": note[:100]
-        })
-
-    if not results:
-        raise HTTPException(status_code=422, detail="No valid transactions found in the file.")
-        
-    return results
-
-
-def _extract_text_from_pdf(tmp_path: str) -> str:
-    """Fast extraction of embedded text from PDF without OCR, grouping words into lines."""
-    try:
-        import fitz
-        text = ""
-        with fitz.open(tmp_path) as doc:
-            for page in doc:
-                blocks = page.get_text("words")
-                lines_dict = {}
-                for w in blocks:
-                    y = round(w[1] / 5) * 5 
-                    if y not in lines_dict:
-                        lines_dict[y] = []
-                    lines_dict[y].append(w)
-                for y in sorted(lines_dict.keys()):
-                    words = sorted(lines_dict[y], key=lambda w: w[0])
-                    line_str = " ".join(w[4] for w in words)
-                    text += line_str + "\n"
-                text += "\n"
-        return text.strip()
-    except Exception as e:
-        print(f"Error extracting text from PDF: {e}")
-        return ""
-
-
-def _is_bank_statement(text: str) -> bool:
-    lines = [line.strip() for line in text.split("\n") if line.strip()]
-    date_patterns = [
-        r"^\d{1,2}[/-]\d{1,2}[/-]\d{2,4}",
-        r"^\d{4}[/-]\d{1,2}[/-]\d{1,2}",
-        r"^\d{1,2}\s+[A-Za-z]{3}\s+\d{2,4}", 
-    ]
-    date_line_count = 0
-    for line in lines:
-        for pattern in date_patterns:
-            if re.search(pattern, line):
-                if re.search(r"[\d,]+\.\d{2}", line):
-                    date_line_count += 1
-                    break
-    return date_line_count >= 3
-
-
-def _extract_bank_statement_from_text(text: str) -> list[dict]:
-    lines = [line.strip() for line in text.split("\n") if line.strip()]
-    results = []
-    
-    date_patterns = [
-        (r"^(\d{1,2})[/-](\d{1,2})[/-](\d{4})", "dmy4"),
-        (r"^(\d{4})[/-](\d{1,2})[/-](\d{1,2})", "ymd4"),
-        (r"^(\d{1,2})[/-](\d{1,2})[/-](\d{2})\b", "dmy2"),
-        (r"^(\d{1,2})\s+([A-Za-z]{3,9})\s+(\d{2,4})", "dMonY"),
-    ]
-    
-    for line in lines:
-        if "BALANCE FORWARD" in line.upper() or "BROUGHT FORWARD" in line.upper():
-            continue
-            
-        parsed_date = None
-        for pattern, fmt in date_patterns:
-            match = re.search(pattern, line)
-            if match:
-                parsed_date = _try_parse_date(match.groups(), fmt)
-                if parsed_date:
-                    break
-        
-        if not parsed_date:
-            continue
-            
-        amounts = re.findall(r"(?:[₹$£€¥\u20B9]\s*)?((?:\d{1,3},)*\d{1,3}\.\d{2})", line)
-        if not amounts:
-            continue
-            
-        date_str = f"{parsed_date[0]:04d}-{parsed_date[1]:02d}-{parsed_date[2]:02d}"
-        
-        desc = line
-        desc = re.sub(date_patterns[0][0], "", desc)
-        for p, f in date_patterns:
-            desc = re.sub(p, "", desc, count=1)
-        for amt in amounts:
-            desc = desc.replace(amt, "")
-        desc = re.sub(r"[₹$£€¥\u20B9]", "", desc)
-        desc = re.sub(r"^\s*-\s*", "", desc).strip()
-        
-        match2 = re.search(r"^\d{1,2}\s+[A-Za-z]{3}\s+\d{2,4}", desc)
-        if match2:
-            desc = desc.replace(match2.group(), "").strip()
-            
-        amount_val = 0.0
-        if amounts:
-             amount_val = float(amounts[0].replace(",", ""))
-             
-        if amount_val == 0.0:
-            continue
-            
-        txn_type = "expense"
-        desc_lower = desc.lower()
-        if "credit" in desc_lower or "deposit" in desc_lower or "salary" in desc_lower or "interest" in desc_lower or "cr" in desc_lower.split() or "refund" in desc_lower:
-            txn_type = "income"
-            
-        category = _infer_category(desc, "")
-        
-        results.append({
-            "id": str(uuid.uuid4()),
-            "date": date_str,
-            "amount": amount_val,
-            "type": txn_type,
-            "scope": "personal",
-            "category": category,
-            "note": desc[:100].strip() or "Bank Transaction"
-        })
-        
-    return results
-
-
-
-
 # ── Import endpoint ────────────────────────────────────────────────────────────
+
+_MEDIA_TYPES = {".pdf": "application/pdf", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}
+
+
+def _run_import(content: bytes, suffix: str, uid: str, user_cats: dict[str, list[str]]) -> list[dict]:
+    """Blocking import pipeline; called through asyncio.to_thread."""
+    tmp_clean_files: list[str] = []
+    try:
+        tmp_path = _make_tmp_path(suffix)
+        with open(tmp_path, "wb") as f:
+            f.write(content)
+        tmp_clean_files.append(tmp_path)
+
+        if suffix in (".csv", ".xlsx"):
+            try:
+                rows = importer.parse_tabular(tmp_path, suffix, _infer_category)
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc))
+        else:
+            rows = importer.ai_extract(content, _MEDIA_TYPES[suffix], user_cats)
+            if not rows:
+                text = importer.pdf_text_layer(tmp_path) if suffix == ".pdf" else ""
+                if len(text.strip()) < 50:
+                    def _ocr_image(img):
+                        path = _make_tmp_path(".png")
+                        img.save(path)
+                        tmp_clean_files.append(path)
+                        return _ocr_receipt(path, ".png", tmp_clean_files)
+                    text = importer.ocr_every_page(tmp_path, suffix, _ocr_image)
+                if not text.strip():
+                    raise HTTPException(status_code=422, detail="Could not read any text from the file. Try a clearer photo or the bank's PDF/CSV.")
+                if importer.looks_like_statement(text):
+                    rows = importer.parse_statement_text(text, _infer_category)
+                    if not rows:
+                        raise HTTPException(status_code=422, detail="This looks like a statement but no transactions could be read.")
+                else:
+                    parsed = extract_receipt_data_from_text(text)
+                    rows = [{
+                        "id": str(uuid.uuid4()),
+                        "date": parsed["date"],
+                        "amount": parsed["amount"],
+                        "type": parsed.get("type", "expense"),
+                        "scope": parsed.get("scope", "personal"),
+                        "category": parsed.get("category", "Other"),
+                        "note": parsed.get("note", ""),
+                    }]
+        for item in rows:
+            item["user_id"] = uid
+            item["category"] = categorize.resolve(item.get("category"), item.get("note", ""), item.get("type", "expense"), user_cats)
+        return rows
+    finally:
+        for p in tmp_clean_files:
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+
 
 @router.post("/entries/import/preview")
 async def import_receipt_preview(
@@ -1348,80 +1210,34 @@ async def import_receipt_preview(
     current_user: CurrentUser = Depends(get_current_user),
     _ = Depends(require_premium)
 ):
-    """Upload a receipt image/PDF or bank statement CSV/Excel.
-    Returns a list of parsed draft entries for the user to review.
-    Does NOT save to the database."""
-    tmp_clean_files: list[str] = []
-
+    """Upload a bill/receipt photo, a PDF (bill or multi-page statement) or a CSV/XLSX statement.
+    Returns draft entries for the user to review. Does NOT save to the database."""
+    suffix = os.path.splitext(file.filename or "")[1].lower() or ".jpg"
+    if suffix == ".xls":
+        raise HTTPException(status_code=415, detail="Old .xls files are not supported. Save it as .xlsx or .csv, or upload the PDF statement.")
+    if suffix not in {".jpg", ".jpeg", ".png", ".webp", ".pdf", ".csv", ".xlsx"}:
+        raise HTTPException(status_code=415, detail="Unsupported file type")
+    content = await file.read(IMPORT_MAX_BYTES + 1)
+    if not content:
+        raise HTTPException(status_code=400, detail="Empty file")
+    if len(content) > IMPORT_MAX_BYTES:
+        raise HTTPException(status_code=413, detail="File too large. Max 10MB")
+    async with db.session() as session:
+        cat_rows = (await session.execute(
+            select(CategoryRecord.name, CategoryRecord.category_type)
+            .where(CategoryRecord.user_id == current_user.firebase_uid)
+        )).all()
+    user_cats: dict[str, list[str]] = {"expense": [], "income": []}
+    for name, ctype in cat_rows:
+        user_cats.setdefault(ctype, []).append(name)
     try:
-        suffix = os.path.splitext(file.filename or "")[1].lower() or ".jpg"
-        allowed_extensions = {".jpg", ".jpeg", ".png", ".pdf", ".csv", ".xls", ".xlsx", ".webp"}
-        if suffix not in allowed_extensions:
-            raise HTTPException(status_code=415, detail="Unsupported file type")
-            
-        content = await file.read()
-        if not content:
-            raise HTTPException(status_code=400, detail="Empty file")
-        if len(content) > 10 * 1024 * 1024:
-            raise HTTPException(status_code=413, detail="File too large. Max 10MB")
-
-        # Write upload to a plain path — no open handle (Windows-safe)
-        tmp_path = _make_tmp_path(suffix)
-        with open(tmp_path, "wb") as f:
-            f.write(content)
-        tmp_clean_files.append(tmp_path)
-        
-        if suffix in [".csv", ".xls", ".xlsx"]:
-             parsed_list = _parse_bank_statement(tmp_path, suffix)
-             for item in parsed_list:
-                 item["user_id"] = current_user.firebase_uid
-             return parsed_list
-
-        text = ""
-        if suffix == ".pdf":
-            text = _extract_text_from_pdf(tmp_path)
-            
-        if not text or len(text.strip()) < 50:
-            text = _ocr_receipt(tmp_path, suffix, tmp_clean_files)
-
-        if not text.strip():
-            raise HTTPException(status_code=422, detail="Could not read any text from the file")
-            
-        if _is_bank_statement(text):
-            parsed_list = _extract_bank_statement_from_text(text)
-            if not parsed_list:
-                raise HTTPException(status_code=422, detail="Detected bank statement but could not parse transactions")
-            for item in parsed_list:
-                item["user_id"] = current_user.firebase_uid
-            return parsed_list
-
-        parsed = extract_receipt_data_from_text(text)
-
-        entry_dict = {
-            "id": str(uuid.uuid4()),
-            "user_id": current_user.firebase_uid,
-            "date":     parsed["date"],
-            "amount":   parsed["amount"],
-            "type":     parsed.get("type", "expense"),
-            "scope":    parsed.get("scope", "personal"),
-            "category": parsed.get("category", "Other"),
-            "note":     parsed.get("note", ""),
-        }
-
-        return [entry_dict]
-
+        return await asyncio.to_thread(_run_import, content, suffix, current_user.firebase_uid, user_cats)
     except HTTPException:
         raise
-    except Exception as e:
-        print(f"Import error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
-    finally:
-        for p in tmp_clean_files:
-            if p and os.path.exists(p):
-                try:
-                    os.remove(p)
-                except Exception:
-                    pass
+    except Exception:
+        logger.exception("Import failed")
+        raise HTTPException(status_code=422, detail="Could not process this file. Please try another format.")
+
 
 @router.post("/entries/import/confirm")
 async def import_confirm(
@@ -1429,19 +1245,49 @@ async def import_confirm(
     current_user: CurrentUser = Depends(get_current_user),
     _ = Depends(require_premium)
 ):
-    """Bulk insert an array of reviewed and confirmed entries."""
+    """Bulk insert reviewed entries. Rows already in the ledger (same date, amount,
+    type and note) are skipped so re-importing a statement does not duplicate it."""
     if not req.entries:
-        return {"inserted_count": 0}
-
-    docs_to_insert = []
-    for entry in req.entries:
-        # Enforce security: ensure user_id matches
-        if entry.user_id != current_user.firebase_uid:
-            continue
-        docs_to_insert.append(entry.model_dump())
-        
-    if not docs_to_insert:
+        return {"inserted_count": 0, "skipped_duplicates": 0}
+    if len(req.entries) > 2000:
+        raise HTTPException(status_code=413, detail="Import at most 2000 entries at a time")
+    uid = current_user.firebase_uid
+    wanted = [e for e in req.entries if e.user_id == uid]
+    if not wanted:
         raise HTTPException(status_code=400, detail="No valid entries to insert")
 
-    res = await db.db.entries.insert_many(docs_to_insert)
-    return {"inserted_count": len(res.inserted_ids)}
+    dates = [date.fromisoformat(e.date) for e in wanted]
+    async with db.session() as session:
+        existing = (
+            await session.execute(
+                select(EntryRecord.entry_date, EntryRecord.amount, EntryRecord.entry_type, EntryRecord.note).where(
+                    EntryRecord.user_id == uid,
+                    EntryRecord.entry_date >= min(dates),
+                    EntryRecord.entry_date <= max(dates),
+                )
+            )
+        ).all()
+        seen = {(d, Decimal(str(a)).quantize(Decimal("0.01")), t, (n or "").strip().lower()) for d, a, t, n in existing}
+        records, skipped = [], 0
+        for entry, entry_date in zip(wanted, dates):
+            amount = parse_rupees(entry.amount)
+            key = (entry_date, amount, entry.type, (entry.note or "").strip().lower())
+            if key in seen:
+                skipped += 1
+                continue
+            seen.add(key)
+            records.append(
+                EntryRecord(
+                    id=str(uuid.uuid4()),  # never trust client ids
+                    user_id=uid,
+                    entry_date=entry_date,
+                    amount=amount,
+                    entry_type=entry.type,
+                    scope=entry.scope,
+                    category=entry.category,
+                    note=entry.note or "",
+                )
+            )
+        session.add_all(records)
+        await session.commit()
+    return {"inserted_count": len(records), "skipped_duplicates": skipped}

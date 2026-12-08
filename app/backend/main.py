@@ -1,7 +1,15 @@
-from fastapi import FastAPI
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+
 from app.core.config import settings
 from app.core.db import db
+from app.core.models import PromoCodeRecord
 from app.auth.firebase import init_firebase
 from app.users.routes import router as users_router
 from app.categories.routes import router as categories_router
@@ -13,30 +21,56 @@ from app.chat.routes import router as chat_router
 from app.debts.routes import router as debts_router
 import logging
 import os
-import asyncio
-import requests
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 
-app = FastAPI(title="SaaS Finance Tracker API")
 
-# Normalize CORS origins: strip whitespace AND trailing slashes.
-# Browsers send Origin WITHOUT a trailing slash, so a config value like
-# "https://ledger-dhruv-ghanchi.vercel.app/" would never exact-match.
-cors_origins = [o.strip().rstrip("/") for o in settings.CORS_ORIGINS.split(",") if o.strip()]
-if not cors_origins:
-    cors_origins = ["*"]
+def _cors_configuration(
+    configured_origins: str,
+    environment: str,
+    vercel_url: str | None = None,
+) -> tuple[list[str], str | None]:
+    origins = [
+        origin.strip().rstrip("/")
+        for origin in configured_origins.split(",")
+        if origin.strip()
+    ]
+    is_production = environment == "production"
+    if not origins:
+        if is_production:
+            raise RuntimeError("CORS_ORIGINS must be configured in production")
+        origins = ["*"]
+    if is_production and "*" in origins:
+        raise RuntimeError("CORS_ORIGINS must contain exact origins in production")
+    if vercel_url:
+        origins.append(f"https://{vercel_url}")
 
-# Allow any vercel.app / onrender.com subdomain regardless of ENVIRONMENT.
-# Safe because allow_credentials=False. Browsers always send the Origin
-# header without a trailing slash. Anchored with $ so it works with both
-# re.match and re.fullmatch semantics.
-allow_origin_regex = r"^https?://.*\.(vercel\.app|onrender\.com)$"
+    allow_origin_regex = (
+        None
+        if is_production
+        else r"^https?://.*\.(vercel\.app|onrender\.com)$"
+    )
+    return origins, allow_origin_regex
 
-# If VERCEL_URL is set (Vercel does this automatically), allow that exact host too.
-vercel_url = os.environ.get("VERCEL_URL")
-if vercel_url:
-    cors_origins.append(f"https://{vercel_url}")
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    init_firebase()
+    await db.connect()
+    try:
+        await seed_promo_codes()
+        yield
+    finally:
+        await db.close()
+
+
+app = FastAPI(title="SaaS Finance Tracker API", lifespan=lifespan)
+
+cors_origins, allow_origin_regex = _cors_configuration(
+    settings.CORS_ORIGINS,
+    settings.ENVIRONMENT,
+    os.environ.get("VERCEL_URL"),
+)
 
 logging.getLogger("uvicorn.error").info(
     "CORS enabled: origins=%s regex=%s", cors_origins, allow_origin_regex
@@ -63,38 +97,37 @@ async def seed_promo_codes():
       number publicly — the cap is enforced atomically in apply_promo_code(),
       so once it's claimed, later redeemers get an honest "this offer has ended".
     """
-    try:
-        from datetime import datetime, timezone
-        now = datetime.now(timezone.utc).isoformat()
-
-        existing = await db.db.promo_codes.find_one({"code": "LIFETIMEFREE"})
-        if not existing:
-            await db.db.promo_codes.insert_one(
-                {"code": "LIFETIMEFREE", "plan": "lifetimefree", "days": None, "active": True, "created_at": now}
-            )
-            logging.info("Seeded promo code: LIFETIMEFREE")
-
-        launch = await db.db.promo_codes.find_one({"code": LAUNCH_PROMO_CODE})
-        if not launch:
-            await db.db.promo_codes.insert_one({
-                "code": LAUNCH_PROMO_CODE, "plan": "lifetimefree", "days": None, "active": True,
-                "max_redemptions": LAUNCH_PROMO_MAX_REDEMPTIONS, "redeemed_count": 0, "created_at": now,
-            })
-            logging.info("Seeded promo code: %s (max %d redemptions)", LAUNCH_PROMO_CODE, LAUNCH_PROMO_MAX_REDEMPTIONS)
-    except Exception as e:
-        logging.error("Failed to seed promo codes: %s", e)
-
-
-
-@app.on_event("startup")
-async def startup_event():
-    init_firebase()
-    db.connect()
-    await seed_promo_codes()
-
-@app.on_event("shutdown")
-async def shutdown_event():
-    db.close()
+    promo_codes = (
+        {
+            "code": "LIFETIMEFREE",
+            "plan": "lifetimefree",
+            "days": None,
+            "active": True,
+            "redeemed_count": 0,
+            "extra_data": {},
+        },
+        {
+            "code": LAUNCH_PROMO_CODE,
+            "plan": "lifetimefree",
+            "days": None,
+            "active": True,
+            "max_redemptions": LAUNCH_PROMO_MAX_REDEMPTIONS,
+            "redeemed_count": 0,
+            "extra_data": {},
+        },
+    )
+    async with db.session() as session:
+        async with session.begin():
+            dialect = session.bind.dialect.name
+            for values in promo_codes:
+                insert = pg_insert if dialect == "postgresql" else sqlite_insert
+                statement = insert(PromoCodeRecord).values(**values)
+                statement = statement.on_conflict_do_nothing(
+                    index_elements=[PromoCodeRecord.code]
+                )
+                result = await session.execute(statement)
+                if result.rowcount:
+                    logging.info("Seeded promo code: %s", values["code"])
 
 app.include_router(users_router)
 app.include_router(categories_router)
@@ -109,3 +142,21 @@ app.include_router(debts_router)
 @app.head("/")
 async def root():
     return {"message": "Finance Tracker SaaS API"}
+
+
+@app.get("/health/live", include_in_schema=False)
+async def health_live():
+    return {"status": "ok"}
+
+
+@app.get("/health/ready", include_in_schema=False)
+async def health_ready():
+    try:
+        async with db.session() as session:
+            await session.execute(text("SELECT 1"))
+    except (SQLAlchemyError, RuntimeError) as exc:
+        logging.getLogger("uvicorn.error").warning(
+            "Readiness check failed (%s)", type(exc).__name__
+        )
+        raise HTTPException(status_code=503, detail="Service unavailable") from exc
+    return {"status": "ready"}

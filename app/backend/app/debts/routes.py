@@ -1,13 +1,22 @@
 from fastapi import APIRouter, Depends, HTTPException
 from typing import List, Optional, Literal
-from pydantic import BaseModel, ConfigDict, Field, field_validator
-from datetime import datetime, timezone
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
+from typing import Annotated
+
+PersonName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+from datetime import datetime, timedelta, timezone
+
+IST = timezone(timedelta(hours=5, minutes=30))
+from datetime import date
 import re
 import uuid
+from sqlalchemy import func, select
 
 from app.auth.firebase import get_current_user, CurrentUser
 from app.core.db import db
-from app.subscriptions.checker import has_premium_access
+from app.core.models import DebtRecord, EntryRecord, UserRecord, row_to_dict
+from app.core.money import parse_rupees, validate_rupee_amount
+from app.subscriptions.checker import user_has_premium_access
 
 router = APIRouter(prefix="/api/debts", tags=["debts"])
 
@@ -19,15 +28,15 @@ def _check_date_str(v: str) -> str:
     if not _DATE_RE.match(v):
         raise ValueError("date must be in YYYY-MM-DD format")
     try:
-        datetime.strptime(v, "%Y-%m-%d")
+        parsed = datetime.strptime(v, "%Y-%m-%d")
     except ValueError:
         raise ValueError("date is not a valid calendar date")
+    if not 1900 <= parsed.year <= 2100:
+        raise ValueError("date must be between 1900 and 2100")
     return v
 
 def _check_positive_amount(v: float) -> float:
-    if v <= 0:
-        raise ValueError("amount must be greater than 0")
-    return v
+    return validate_rupee_amount(v)
 
 class Debt(BaseModel):
     model_config = ConfigDict(extra="ignore")
@@ -43,21 +52,21 @@ class Debt(BaseModel):
     created_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
 class DebtCreate(BaseModel):
-    person_name: str
+    person_name: PersonName
     amount: float
     type: Literal["to_pay", "to_collect"]
     expected_date: str
-    note: Optional[str] = ""
+    note: Optional[str] = Field(default="", max_length=500)
 
     _validate_date = field_validator("expected_date")(_check_date_str)
     _validate_amount = field_validator("amount")(_check_positive_amount)
 
 class DebtUpdate(BaseModel):
-    person_name: Optional[str] = None
+    person_name: Optional[PersonName] = None
     amount: Optional[float] = None
     type: Optional[Literal["to_pay", "to_collect"]] = None
     expected_date: Optional[str] = None
-    note: Optional[str] = None
+    note: Optional[str] = Field(default=None, max_length=500)
 
     @field_validator("expected_date")
     @classmethod
@@ -72,21 +81,29 @@ class DebtUpdate(BaseModel):
 class DebtSettle(BaseModel):
     generate_entry: bool = True
     scope: Literal["personal", "business"] = "personal"
-    category: Optional[str] = None
+    category: Optional[str] = Field(default=None, max_length=60)
 
-    @field_validator("category")
-    @classmethod
-    def _require_category_when_generating_entry(cls, v, info):
-        if info.data.get("generate_entry", True) and not v:
+    # model-level: a field validator never runs when category is omitted (default None)
+    @model_validator(mode="after")
+    def _require_category_when_generating_entry(self):
+        if self.generate_entry and not (self.category or "").strip():
             raise ValueError("category is required when generating a matching entry")
-        return v
+        return self
 
 # ── Routes ─────────────────────────────────────────────────────────────────────
 
 @router.get("", response_model=List[Debt])
 async def get_debts(current_user: CurrentUser = Depends(get_current_user)):
-    docs = await db.db.debts.find({"user_id": current_user.firebase_uid}, {"_id": 0}).sort("created_at", -1).to_list(1000)
-    return docs
+    async with db.session() as session:
+        records = (
+            await session.scalars(
+                select(DebtRecord)
+                .where(DebtRecord.user_id == current_user.firebase_uid)
+                .order_by(DebtRecord.created_at.desc())
+                .limit(1000)
+            )
+        ).all()
+    return [row_to_dict(record) for record in records]
 
 @router.post("", response_model=Debt)
 async def create_debt(
@@ -94,18 +111,40 @@ async def create_debt(
     current_user: CurrentUser = Depends(get_current_user),
 ):
     # Free users can have up to 5 active debts
-    is_premium = await has_premium_access(current_user.firebase_uid)
-    if not is_premium:
-        count = await db.db.debts.count_documents({"user_id": current_user.firebase_uid, "status": "pending"})
-        if count >= 5:
-            raise HTTPException(status_code=403, detail="Free plan allows a maximum of 5 pending IOUs. Please upgrade to Premium or settle existing IOUs.")
-            
-    debt = Debt(
+    debt = DebtRecord(
+        id=str(uuid.uuid4()),
         user_id=current_user.firebase_uid,
-        **req.model_dump()
+        person_name=req.person_name,
+        amount=parse_rupees(req.amount),
+        debt_type=req.type,
+        expected_date=date.fromisoformat(req.expected_date),
+        note=req.note or "",
+        status="pending",
+        created_at=datetime.now(timezone.utc),
     )
-    await db.db.debts.insert_one(debt.model_dump())
-    return debt
+    async with db.session() as session:
+        async with session.begin():
+            user = await session.scalar(
+                select(UserRecord)
+                .where(UserRecord.firebase_uid == current_user.firebase_uid)
+                .with_for_update()
+            )
+            if not user:
+                raise HTTPException(status_code=404, detail="User not found")
+            is_premium = user_has_premium_access(row_to_dict(user))
+            if not is_premium:
+                count = await session.scalar(
+                    select(func.count())
+                    .select_from(DebtRecord)
+                    .where(
+                        DebtRecord.user_id == current_user.firebase_uid,
+                        DebtRecord.status == "pending",
+                    )
+                )
+                if count >= 5:
+                    raise HTTPException(status_code=403, detail="Free plan allows a maximum of 5 pending IOUs. Please upgrade to Premium or settle existing IOUs.")
+            session.add(debt)
+    return row_to_dict(debt)
 
 @router.put("/{debt_id}", response_model=Debt)
 async def update_debt(
@@ -117,25 +156,43 @@ async def update_debt(
     if not update_data:
         raise HTTPException(status_code=400, detail="No fields to update")
         
-    res = await db.db.debts.find_one_and_update(
-        {"id": debt_id, "user_id": current_user.firebase_uid},
-        {"$set": update_data},
-        return_document=True
-    )
-    if not res:
-        raise HTTPException(status_code=404, detail="Debt not found")
-        
-    res.pop("_id", None)
-    return res
+    async with db.session() as session:
+        debt = await session.scalar(
+            select(DebtRecord).where(
+                DebtRecord.id == debt_id,
+                DebtRecord.user_id == current_user.firebase_uid,
+            )
+        )
+        if not debt:
+            raise HTTPException(status_code=404, detail="Debt not found")
+        for key, value in update_data.items():
+            if key == "type":
+                debt.debt_type = value
+            elif key == "expected_date":
+                debt.expected_date = date.fromisoformat(value)
+            elif key == "amount":
+                debt.amount = parse_rupees(value)
+            else:
+                setattr(debt, key, value)
+        await session.commit()
+        return row_to_dict(debt)
 
 @router.delete("/{debt_id}")
 async def delete_debt(
     debt_id: str,
     current_user: CurrentUser = Depends(get_current_user)
 ):
-    res = await db.db.debts.delete_one({"id": debt_id, "user_id": current_user.firebase_uid})
-    if res.deleted_count == 0:
-        raise HTTPException(status_code=404, detail="Debt not found")
+    async with db.session() as session:
+        debt = await session.scalar(
+            select(DebtRecord).where(
+                DebtRecord.id == debt_id,
+                DebtRecord.user_id == current_user.firebase_uid,
+            )
+        )
+        if not debt:
+            raise HTTPException(status_code=404, detail="Debt not found")
+        await session.delete(debt)
+        await session.commit()
     return {"status": "ok"}
 
 @router.post("/{debt_id}/settle")
@@ -144,46 +201,40 @@ async def settle_debt(
     req: DebtSettle,
     current_user: CurrentUser = Depends(get_current_user)
 ):
-    debt = await db.db.debts.find_one({"id": debt_id, "user_id": current_user.firebase_uid})
-    if not debt:
-        raise HTTPException(status_code=404, detail="Debt not found")
-    if debt.get("status") == "settled":
-        raise HTTPException(status_code=400, detail="Debt is already settled")
-        
-    # Mark as settled
-    now = datetime.now(timezone.utc).isoformat()
-    await db.db.debts.update_one(
-        {"_id": debt["_id"]},
-        {"$set": {"status": "settled", "settled_at": now}}
-    )
+    async with db.session() as session:
+        debt = await session.scalar(
+            select(DebtRecord)
+            .where(
+                DebtRecord.id == debt_id,
+                DebtRecord.user_id == current_user.firebase_uid,
+            )
+            .with_for_update()
+        )
+        if not debt:
+            raise HTTPException(status_code=404, detail="Debt not found")
+        if debt.status == "settled":
+            raise HTTPException(status_code=400, detail="Debt is already settled")
 
-    debt["status"] = "settled"
-    debt["settled_at"] = now
-    debt.pop("_id", None)
+        now = datetime.now(timezone.utc)
+        debt.status = "settled"
+        debt.settled_at = now
+        entry = None
+        if req.generate_entry:
+            entry_type = "expense" if debt.debt_type == "to_pay" else "income"
+            action = "Paid" if debt.debt_type == "to_pay" else "Collected from"
+            note = f"{action} {debt.person_name} - {debt.note}".strip()
+            entry_record = EntryRecord(
+                id=str(uuid.uuid4()),
+                user_id=current_user.firebase_uid,
+                entry_date=datetime.now(IST).date(),  # user-facing day is IST, server is UTC
+                amount=debt.amount,
+                entry_type=entry_type,
+                scope=req.scope,
+                category=req.category,
+                note=note,
+            )
+            session.add(entry_record)
+            entry = row_to_dict(entry_record)
 
-    if not req.generate_entry:
-        return {"debt": debt, "entry": None}
-
-    # Create corresponding entry
-    entry_type = "expense" if debt["type"] == "to_pay" else "income"
-    # E.g. "Paid John Doe" or "Collected from Jane Doe"
-    action = "Paid" if debt["type"] == "to_pay" else "Collected from"
-    note = f"{action} {debt['person_name']} - {debt.get('note', '')}".strip()
-
-    entry_date = datetime.now().strftime("%Y-%m-%d")
-
-    entry = {
-        "id": str(uuid.uuid4()),
-        "user_id": current_user.firebase_uid,
-        "date": entry_date,
-        "amount": debt["amount"],
-        "type": entry_type,
-        "scope": req.scope,
-        "category": req.category,
-        "note": note
-    }
-
-    await db.db.entries.insert_one(entry)
-    entry.pop("_id", None)
-
-    return {"debt": debt, "entry": entry}
+        await session.commit()
+        return {"debt": row_to_dict(debt), "entry": entry}

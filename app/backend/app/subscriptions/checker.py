@@ -1,5 +1,8 @@
 from datetime import datetime, timezone
+from typing import Optional
+from sqlalchemy import select
 from app.core.db import db
+from app.core.models import UserRecord, row_to_dict
 from fastapi import HTTPException, Depends
 from app.auth.firebase import get_current_user, CurrentUser
 
@@ -15,12 +18,14 @@ def _parse_utc(value: str) -> datetime:
         dt = dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(timezone.utc)
 
-async def has_premium_access(user_id: str) -> bool:
-    user = await db.db.users.find_one({"firebase_uid": user_id})
+def user_has_premium_access(
+    user: Optional[dict],
+    now: Optional[datetime] = None,
+) -> bool:
     if not user:
         return False
 
-    now = datetime.now(timezone.utc)
+    now = now or datetime.now(timezone.utc)
 
     # Lifetime plans never expire.
     if user.get("plan") in ("lifetime", "lifetimefree"):
@@ -33,12 +38,21 @@ async def has_premium_access(user_id: str) -> bool:
             return True
 
     # Paid subscription.
-    if user.get("subscription_status") == "active":
+    if user.get("subscription_status") in ("active", "cancelled"):
         sub_expiry = _parse_utc(user.get("subscription_expiry"))
         if sub_expiry and now < sub_expiry:
             return True
 
     return False
+
+
+async def has_premium_access(user_id: str) -> bool:
+    async with db.session() as session:
+        record = await session.scalar(
+            select(UserRecord).where(UserRecord.firebase_uid == user_id)
+        )
+    return user_has_premium_access(row_to_dict(record) if record else None)
+
 
 async def require_premium(current_user: CurrentUser = Depends(get_current_user)):
     if not await has_premium_access(current_user.firebase_uid):

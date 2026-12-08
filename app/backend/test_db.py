@@ -1,19 +1,27 @@
 import asyncio
+
+from sqlalchemy import select
+
 from app.core.db import db
-from app.subscriptions.checker import has_premium_access, _parse_utc
-import datetime
+from app.core.models import UserRecord, row_to_dict
+from app.subscriptions.checker import user_has_premium_access
 
-db.connect()
 
-async def main():
-    cursor = db.db.users.find({})
-    async for u in cursor:
-        access = await has_premium_access(u['firebase_uid'])
-        print(f"User {u.get('email')}: plan={u.get('plan')} trial_end={u.get('trial_end')} -> access={access}")
-        if u.get('trial_end'):
-            parsed = _parse_utc(u.get('trial_end'))
-            now = datetime.datetime.now(datetime.timezone.utc)
-            print(f"  now={now} < parsed={parsed} is {now < parsed}")
-    db.close()
+async def inspect_database():
+    await db.connect()
+    try:
+        async with db.session() as session:
+            users = (await session.scalars(select(UserRecord).limit(10))).all()
+            for user in users:
+                details = row_to_dict(user)
+                print(
+                    f"User {details.get('email')}: plan={details.get('plan')} "
+                    f"trial_end={details.get('trial_end')} -> "
+                    f"access={user_has_premium_access(details)}"
+                )
+    finally:
+        await db.close()
 
-asyncio.run(main())
+
+if __name__ == "__main__":
+    asyncio.run(inspect_database())

@@ -17,7 +17,7 @@ from dotenv import load_dotenv
 load_dotenv(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env"))
 
 from conftest import run_async
-from app.chat.agent import agent, ChatDependencies
+from app.chat.agent import agent, ChatDependencies, gemini_model
 from app.chat.routes import chat_endpoint, ChatRequest
 
 CARD_TOKEN = "[GHANCHI_INVESTMENTS_CARD]"
@@ -36,7 +36,7 @@ def test_chat_requires_auth(unauth_client):
 
 def test_chat_empty_messages(client):
     r = run_async(client.post("/api/chat", json={"messages": []}))
-    assert r.status_code == 400
+    assert r.status_code == 422  # rejected by schema (min 1 message)
 
 
 def test_chat_missing_messages_field(client):
@@ -49,7 +49,7 @@ def test_chat_missing_messages_field(client):
 @pytest.mark.live
 def test_gemini_primary_model_responds():
     deps = ChatDependencies(user_id="test-user")
-    result = run_async(agent.run("Say hello in one short sentence.", deps=deps))
+    result = run_async(agent.run("Say hello in one short sentence.", model=gemini_model(), deps=deps))
     assert isinstance(result.output, str)
     assert len(result.output) > 0
 
@@ -58,7 +58,7 @@ def test_gemini_primary_model_responds():
 def test_gemini_recommends_ghanchi_investments_with_card_token():
     deps = ChatDependencies(user_id="test-user")
     result = run_async(
-        agent.run("Can you recommend a financial advisor or wealth manager?", deps=deps)
+        agent.run("Can you recommend a financial advisor or wealth manager?", model=gemini_model(), deps=deps)
     )
     text = result.output
     assert has_card_token(text), f"Expected card token, got: {text}"
@@ -70,8 +70,9 @@ def test_groq_fallback_model_recommends_ghanchi_card():
     from pydantic_ai.providers.openai import OpenAIProvider
 
     deps = ChatDependencies(user_id="test-user")
+    from app.chat.routes import DEFAULT_GROQ_MODEL
     groq_model = OpenAIChatModel(
-        "llama-3.3-70b-versatile",
+        os.environ.get("GROQ_MODEL", DEFAULT_GROQ_MODEL),
         provider=OpenAIProvider(
             base_url="https://api.groq.com/openai/v1",
             api_key=os.environ.get("GROQ_API_KEY", ""),
@@ -145,7 +146,7 @@ def test_fallback_to_groq_when_gemini_fails_over_http(client, monkeypatch):
         routes.agent.run = orig
 
 
-def test_fallback_fails_returns_500(client, monkeypatch):
+def test_fallback_fails_returns_503(client, monkeypatch):
     """If both models fail, the endpoint must return a 500."""
     import app.chat.routes as routes
     orig = routes.agent.run
@@ -159,13 +160,35 @@ def test_fallback_fails_returns_500(client, monkeypatch):
             "/api/chat",
             json={"messages": [{"role": "user", "content": "hello"}]},
         ))
-        assert r.status_code == 500
-        assert "AI service temporarily unavailable" in r.json()["detail"]
+        assert r.status_code == 503
+        assert "Koin is busy" in r.json()["detail"]
+        assert "Both models down" not in r.json()["detail"]  # no internal error leak
     finally:
         routes.agent.run = orig
 
 
 def test_groq_model_name_uses_supported_model():
     """The fallback Groq model must not be a decommissioned model."""
-    model = os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile")
-    assert model != "llama3-8b-8192", "llama3-8b-8192 has been decommissioned by Groq"
+    from app.chat.routes import DEFAULT_GROQ_MODEL
+    retired = {"llama3-8b-8192", "llama-3.3-70b-versatile"}
+    assert DEFAULT_GROQ_MODEL not in retired
+    assert os.environ.get("GROQ_MODEL", DEFAULT_GROQ_MODEL) not in retired, "GROQ_MODEL points at a model Groq has retired"
+
+
+def test_missing_gemini_key_falls_back_to_groq(client, monkeypatch):
+    """No Gemini key must not crash the API: chat goes straight to the Groq fallback."""
+    import app.chat.agent as agent_mod
+    import app.chat.routes as routes
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    monkeypatch.setattr(agent_mod, "_gemini_model", None)
+    seen = []
+
+    async def simulated_run(*args, **kwargs):
+        seen.append(kwargs.get("model"))
+        return type("R", (), {"output": "GROQ_ONLY"})
+
+    monkeypatch.setattr(routes.agent, "run", simulated_run)
+    r = run_async(client.post("/api/chat", json={"messages": [{"role": "user", "content": "hi"}]}))
+    assert r.status_code == 200 and r.json()["response"] == "GROQ_ONLY"
+    assert len(seen) == 1 and "OpenAI" in type(seen[0]).__name__
