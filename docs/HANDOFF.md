@@ -1,5 +1,6 @@
 # Handoff - 2026-12-09 (session 8)
-**Branch:** v2 · Session 7 committed locally as 25fdf43 (backend), 4e12972 (web), 5ae5258 (mobile), ea01327 (chore); not pushed. Session 8 fix + harness are uncommitted. `app/backend/test_motor.py` and `info.txt` are not ours: leave them untracked.
+**Branch:** v2, pushed to origin. Session 7: 25fdf43 (backend), 4e12972 (web), 5ae5258 (mobile), ea01327 (chore). Session 8: db10cac (backend), f8f0453 (web), acb223e (mobile), plus this chore commit. `app/backend/test_motor.py` and `info.txt` are not ours: leave them untracked.
+**Status:** code-complete for go-live. Everything left is in the go-live checklist below and needs the owner's accounts or keys first (AWS next, then Razorpay test/live keys, Firebase template, Play Store).
 **Tests:** backend `pytest -m "not live"` 114 passed · sandbox API E2E 136/136 · web jest 35/35 · web E2E 32/32 · flutter test 34/34 · mobile on emulator: sign-up → verify (automatic) → subscribe → premium all pass.
 
 ## Session 8: sandbox E2E of sign-up → verify email → subscribe → premium
