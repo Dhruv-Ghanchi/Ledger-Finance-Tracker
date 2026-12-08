@@ -197,6 +197,15 @@ def test_cancel_of_old_subscription_does_not_cut_off_new_one(monkeypatch, connec
     assert u.subscription_status == "active" and u.plan == "yearly"
 
 
+def test_abandoned_checkout_does_not_hide_cancel_of_paid_subscription(monkeypatch, connected_db):
+    end = NOW + timedelta(days=20)
+    _seed([("sub_paid", "active", "monthly"), ("sub_abandoned", "created", "yearly")],
+          plan="monthly", subscription_status="active", subscription_expiry=end)
+    _webhook(monkeypatch, "subscription.cancelled", "sub_paid", "cancelled", None, end)
+    u = _user()
+    assert u.subscription_status == "cancelled" and user_has_premium_access(row_to_dict(u))
+
+
 def test_halted_subscription_loses_access(monkeypatch, connected_db):
     _seed([("sub_1", "active", "monthly")], plan="monthly", subscription_status="active",
           subscription_expiry=NOW + timedelta(days=3))

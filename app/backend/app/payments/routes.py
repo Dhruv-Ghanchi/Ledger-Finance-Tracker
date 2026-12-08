@@ -116,9 +116,15 @@ LIVE_STATUSES = ("authenticated", "active", "pending")
 
 
 async def _is_latest_subscription(session, subscription: SubscriptionRecord) -> bool:
+    # A checkout that was opened but never paid ("created") doesn't replace the
+    # subscription the user is actually paying on; otherwise an abandoned
+    # checkout would make us ignore that subscription's cancel/halt events.
     latest = await session.scalar(
         select(SubscriptionRecord)
-        .where(SubscriptionRecord.user_id == subscription.user_id)
+        .where(
+            SubscriptionRecord.user_id == subscription.user_id,
+            (SubscriptionRecord.status != "created") | (SubscriptionRecord.id == subscription.id),
+        )
         .order_by(SubscriptionRecord.created_at.desc())
         .limit(1)
     )
