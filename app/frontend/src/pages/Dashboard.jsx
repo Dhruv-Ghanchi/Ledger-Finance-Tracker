@@ -359,7 +359,7 @@ export default function Dashboard() {
                       Plan: {dbUser?.plan || "free"}
                     </div>
                     <div className="text-[10px] text-muted-foreground">
-                      Expires: {getSubscriptionExpiry(dbUser, currentUser)}
+                      Expires: {getSubscriptionExpiry(dbUser) || "—"}
                     </div>
                   </div>
                 </DropdownMenuLabel>

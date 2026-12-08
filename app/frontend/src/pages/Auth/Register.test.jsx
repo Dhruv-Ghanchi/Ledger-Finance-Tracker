@@ -3,7 +3,8 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 jest.mock("@/lib/firebase", () => ({
   auth: {},
-  createUserWithEmailAndPassword: jest.fn().mockResolvedValue({}),
+  createUserWithEmailAndPassword: jest.fn().mockResolvedValue({ user: { uid: "u1" } }),
+  sendEmailVerification: jest.fn().mockResolvedValue(undefined),
   signInWithPopup: jest.fn(),
   googleProvider: {},
 }));

@@ -120,7 +120,8 @@ export default function CategoriesManager({ open, onOpenChange, categories, onCh
                         <Button
                           variant="ghost"
                           size="icon"
-                          className="h-7 w-7 shrink-0 text-destructive"
+                          className="h-9 w-9 sm:h-8 sm:w-8 shrink-0 text-destructive"
+                          aria-label={`Delete category ${c.name}`}
                           onClick={() => del(c.id)}
                           data-testid={`del-cat-${c.id}`}
                         >

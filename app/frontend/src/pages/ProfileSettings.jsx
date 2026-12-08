@@ -189,7 +189,7 @@ export default function ProfileSettings() {
                 <div className="flex justify-between text-sm">
                   <span className="text-muted-foreground">Expires</span>
                   <span className="font-semibold">
-                    {getSubscriptionExpiry(dbUser, currentUser)}
+                    {getSubscriptionExpiry(dbUser) || "—"}
                   </span>
                 </div>
               </div>

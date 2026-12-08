@@ -189,7 +189,7 @@ export default function Landing() {
           </div>
 
           {/* Hero Dashboard Mockup - Exact Replica */}
-          <div className="mt-20 w-full max-w-5xl mx-auto relative pointer-events-none select-none">
+          <div className="mt-20 w-full max-w-5xl mx-auto relative pointer-events-none select-none" aria-hidden="true">
             <div className="w-full bg-background border border-border/60 rounded-t-xl shadow-2xl overflow-hidden flex flex-col relative z-10 mx-auto transform-gpu transition-all duration-700 hover:scale-[1.01]">
               
               {/* Actual Dashboard Header Replica */}
@@ -235,7 +235,7 @@ export default function Landing() {
                      <div className="text-xs text-muted-foreground mt-2 font-mono">Surplus</div>
                    </div>
                    <div className="bg-card border border-border p-6 rounded-md shadow-sm">
-                     <div className="overline text-muted-foreground">Net · Business</div>
+                     <div className="overline text-business">Net · Business</div>
                      <div className="font-mono text-2xl font-semibold tracking-tight mt-3 text-personal">₹14,000</div>
                      <div className="text-xs text-muted-foreground mt-2 font-mono">Surplus</div>
                    </div>
@@ -357,31 +357,31 @@ export default function Landing() {
              </div>
              <div className="bg-muted/30 border border-border/60 rounded-2xl p-6 sm:p-8 flex flex-col justify-center items-center relative overflow-hidden">
                {/* Exact Live Replica of AddEntryDialog */}
-               <div className="w-full max-w-[440px] bg-background border border-border rounded-lg shadow-2xl relative z-10 overflow-hidden flex flex-col transform transition-transform hover:scale-[1.02] duration-500">
+               <div aria-hidden="true" className="w-full max-w-[440px] bg-background border border-border rounded-lg shadow-2xl relative z-10 overflow-hidden flex flex-col transform transition-transform hover:scale-[1.02] duration-500">
                  <div className="p-6">
                    <div className="font-display text-2xl tracking-tight mb-1 font-semibold">New Entry</div>
                    <div className="text-xs text-muted-foreground mb-4">Toggle Personal or Business, then choose income or expense.</div>
                    
                    {/* Scope toggle */}
                    <div className="grid grid-cols-2 gap-2 mt-1 mb-4">
-                     <button className="h-11 rounded-md border text-sm font-medium transition-all bg-personal border-personal text-primary-foreground">Personal</button>
-                     <button className="h-11 rounded-md border text-sm font-medium transition-all bg-card border-border text-business pointer-events-none">Business</button>
+                     <button type="button" tabIndex={-1} className="h-11 rounded-md border text-sm font-medium transition-all bg-personal border-personal text-primary-foreground">Personal</button>
+                     <button type="button" tabIndex={-1} className="h-11 rounded-md border text-sm font-medium transition-all bg-card border-border text-business pointer-events-none">Business</button>
                    </div>
 
                    {/* Type toggle */}
                    <div className="grid grid-cols-2 gap-2 mb-4">
-                     <button className="h-10 rounded-md border text-sm font-medium bg-destructive text-destructive-foreground border-destructive pointer-events-none">Expense</button>
-                     <button className="h-10 rounded-md border text-sm font-medium bg-card border-border text-muted-foreground pointer-events-none">Income</button>
+                     <button type="button" tabIndex={-1} className="h-10 rounded-md border text-sm font-medium bg-destructive text-destructive-foreground border-destructive pointer-events-none">Expense</button>
+                     <button type="button" tabIndex={-1} className="h-10 rounded-md border text-sm font-medium bg-card border-border text-muted-foreground pointer-events-none">Income</button>
                    </div>
 
                    <div className="grid grid-cols-2 gap-3 mt-2 mb-4">
                      <div>
                        <label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground block mb-1">Amount (₹)</label>
-                       <input type="text" readOnly value="1250.00" className="w-full h-10 bg-background border border-input rounded-md px-3 text-sm font-mono pointer-events-none" />
+                       <input tabIndex={-1} type="text" readOnly value="1250.00" className="w-full h-10 bg-background border border-input rounded-md px-3 text-sm font-mono pointer-events-none" />
                      </div>
                      <div>
                        <label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground block mb-1">Date</label>
-                       <input type="date" readOnly value="2026-08-02" className="w-full h-10 bg-background border border-input rounded-md px-3 text-sm font-mono pointer-events-none text-muted-foreground" />
+                       <input tabIndex={-1} type="date" readOnly value="2026-08-02" className="w-full h-10 bg-background border border-input rounded-md px-3 text-sm font-mono pointer-events-none text-muted-foreground" />
                      </div>
                    </div>
 
@@ -398,8 +398,8 @@ export default function Landing() {
                    </div>
                    
                    <div className="flex justify-end gap-2">
-                     <button className="h-10 px-4 py-2 border border-input bg-background rounded-md text-sm font-medium pointer-events-none">Cancel</button>
-                     <button className="h-10 px-4 py-2 bg-foreground text-background rounded-md text-sm font-medium pointer-events-none">Add entry</button>
+                     <button type="button" tabIndex={-1} className="h-10 px-4 py-2 border border-input bg-background rounded-md text-sm font-medium pointer-events-none">Cancel</button>
+                     <button type="button" tabIndex={-1} className="h-10 px-4 py-2 bg-foreground text-background rounded-md text-sm font-medium pointer-events-none">Add entry</button>
                    </div>
                  </div>
                </div>
@@ -425,11 +425,11 @@ export default function Landing() {
                   <CardDescription className="text-sm">Direct APK download. Works on Android 8.0 and above.</CardDescription>
                 </CardHeader>
                 <CardContent>
-                  <a href={ANDROID_APK_URL} className="block">
-                    <Button className="w-full gap-2 bg-foreground text-background hover:bg-foreground/90">
-                      <Download className="h-4 w-4" /> Download for Android
-                    </Button>
-                  </a>
+                  <Button asChild className="w-full gap-2 bg-foreground text-background hover:bg-foreground/90">
+                    <a href={ANDROID_APK_URL}>
+                      <Download className="h-4 w-4" aria-hidden="true" /> Download for Android
+                    </a>
+                  </Button>
                   <p className="text-[11px] text-muted-foreground text-center mt-3">
                     Your browser may warn about apps from outside the Play Store — this is expected for direct downloads. The app is signed and safe.
                   </p>

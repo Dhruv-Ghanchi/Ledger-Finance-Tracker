@@ -188,8 +188,8 @@ export default function ExportModal({ open, onOpenChange, fyStart }) {
           {/* Date Range Presets */}
           <div>
             <Label className="overline">Date Range</Label>
-            <Select value={datePreset} onValueChange={setDatePreset} className="mt-2">
-              <SelectTrigger>
+            <Select value={datePreset} onValueChange={setDatePreset}>
+              <SelectTrigger className="mt-2" aria-label="Date range">
                 <SelectValue placeholder="Select date range" />
               </SelectTrigger>
               <SelectContent>
@@ -232,8 +232,7 @@ export default function ExportModal({ open, onOpenChange, fyStart }) {
           <div>
             <Label className="overline">Delivery Method</Label>
             <div className="space-y-3 mt-2">
-              <div className="flex items-center gap-3 p-3 border rounded-lg hover:border-foreground/40 cursor-pointer" 
-                onClick={() => setEmailDelivery(false)}>
+              <label className={`flex items-center gap-3 p-3 border-2 rounded-lg hover:border-foreground/40 cursor-pointer transition-colors focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2 ${!emailDelivery ? "border-foreground bg-foreground/5" : "border-border"}`}>
                 <input
                   type="radio"
                   name="delivery"
@@ -241,15 +240,14 @@ export default function ExportModal({ open, onOpenChange, fyStart }) {
                   onChange={() => setEmailDelivery(false)}
                   className="sr-only"
                 />
-                <Download className="w-5 h-5 text-foreground" />
+                <Download className="w-5 h-5 text-foreground" aria-hidden="true" />
                 <div className="flex-1">
                   <div className="font-medium">Download Instantly</div>
                   <div className="text-xs text-muted-foreground">File downloads directly to your device</div>
                 </div>
-              </div>
+              </label>
 
-              <div className="flex items-center gap-3 p-3 border rounded-lg hover:border-foreground/40 cursor-pointer"
-                onClick={() => setEmailDelivery(true)}>
+              <label className={`flex items-center gap-3 p-3 border-2 rounded-lg hover:border-foreground/40 cursor-pointer transition-colors focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2 ${emailDelivery ? "border-foreground bg-foreground/5" : "border-border"}`}>
                 <input
                   type="radio"
                   name="delivery"
@@ -257,12 +255,12 @@ export default function ExportModal({ open, onOpenChange, fyStart }) {
                   onChange={() => setEmailDelivery(true)}
                   className="sr-only"
                 />
-                <Mail className="w-5 h-5 text-foreground" />
+                <Mail className="w-5 h-5 text-foreground" aria-hidden="true" />
                 <div className="flex-1">
                   <div className="font-medium">Email Report</div>
                   <div className="text-xs text-muted-foreground">Send formatted report to your inbox</div>
                 </div>
-              </div>
+              </label>
 
               {emailDelivery && (
                 <div className="mt-2">

@@ -4,8 +4,7 @@ import { Button } from "@/components/ui/button";
 import { ProgressRing } from "@/components/ui/progress-ring";
 import { EmptyState } from "@/components/EmptyState";
 import { Plus, Trash2, Edit2, CheckCircle } from "lucide-react";
-import { format } from "date-fns";
-import { formatINR } from "@/lib/format";
+import { formatINR, formatLongDate } from "@/lib/format";
 import { snappy } from "@/lib/motion";
 
 function usePointerCoarse() {
@@ -99,7 +98,7 @@ export default function DebtsTab({ debts = [], onAdd, onEdit, onDelete, onSettle
           <div className="min-w-0">
             <h4 className="font-semibold text-lg truncate">{debt.person_name}</h4>
             <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground mt-1">
-              <span>Expected: {format(new Date(debt.expected_date), "MMM d, yyyy")}</span>
+              <span>Expected: {formatLongDate(debt.expected_date)}</span>
               {debt.note && (
                 <span className="truncate max-w-[200px] border-l border-border pl-4">{debt.note}</span>
               )}

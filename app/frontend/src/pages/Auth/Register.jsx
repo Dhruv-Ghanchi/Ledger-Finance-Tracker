@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
-import { createUserWithEmailAndPassword, signInWithPopup, googleProvider, auth } from "@/lib/firebase";
+import { createUserWithEmailAndPassword, sendEmailVerification, signInWithPopup, googleProvider, auth } from "@/lib/firebase";
 import { Button } from "@/components/ui/button";
 import { Eye, EyeOff, Loader2 } from "lucide-react";
 import { authErrorMessage } from "@/lib/authErrors";
@@ -54,7 +54,11 @@ export default function Register() {
     }
     setBusy(true);
     try {
-      await createUserWithEmailAndPassword(auth, email, password);
+      const credential = await createUserWithEmailAndPassword(auth, email, password);
+      // The verify screen lets them resend if this one goes missing.
+      Promise.resolve()
+        .then(() => credential?.user && sendEmailVerification(credential.user))
+        .catch(() => {});
     } catch (error) {
       toast.error(authErrorMessage(error, "Could not create your account. Please try again."));
       setBusy(false);

@@ -1,5 +1,5 @@
 import { initializeApp } from "firebase/app";
-import { getAuth, connectAuthEmulator, GoogleAuthProvider, signInWithPopup, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, signOut } from "firebase/auth";
+import { getAuth, connectAuthEmulator, GoogleAuthProvider, signInWithPopup, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, sendEmailVerification, signOut } from "firebase/auth";
 
 const firebaseConfig = {
   apiKey: process.env.REACT_APP_FIREBASE_API_KEY,
@@ -25,5 +25,14 @@ export {
     signInWithEmailAndPassword,
     createUserWithEmailAndPassword,
     sendPasswordResetEmail,
+    sendEmailVerification,
     signOut
 };
+
+// Email/password accounts must verify their address (the API answers 403
+// email_not_verified until they do). Google accounts are verified by Google.
+export function needsEmailVerification(user) {
+    if (!user || user.emailVerified) return false;
+    if (process.env.REACT_APP_REQUIRE_EMAIL_VERIFICATION === "false") return false;
+    return (user.providerData || []).some((p) => p.providerId === "password");
+}

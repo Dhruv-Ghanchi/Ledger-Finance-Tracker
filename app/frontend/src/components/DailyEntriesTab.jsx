@@ -147,11 +147,16 @@ export default function DailyEntriesTab({
         <Table className="data-table">
           <TableHeader>
             <TableRow className="hover:bg-transparent">
-              <TableHead className="w-[120px] cursor-pointer select-none" onClick={toggleSort}>
-                <div className="flex items-center gap-1">
+              <TableHead className="w-[120px] select-none" aria-sort={sortDir === "desc" ? "descending" : "ascending"}>
+                <button
+                  type="button"
+                  onClick={toggleSort}
+                  className="flex items-center gap-1 rounded-sm hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  aria-label={`Date, sorted ${sortDir === "desc" ? "newest first" : "oldest first"}. Click to reverse.`}
+                >
                   Date
-                  {sortDir === "desc" ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
-                </div>
+                  {sortDir === "desc" ? <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" /> : <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />}
+                </button>
               </TableHead>
               <TableHead>Scope</TableHead>
               <TableHead>Type</TableHead>

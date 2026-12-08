@@ -9,6 +9,9 @@ export function AuthProvider({ children }) {
   const [currentUser, setCurrentUser] = useState(null);
   const [loading, setLoading] = useState(true);
   const [dbUser, setDbUser] = useState(null);
+  // Bumped after user.reload(): the Firebase user object is mutated in place,
+  // so React needs a changed value to re-render (e.g. emailVerified flipping).
+  const [userVersion, setUserVersion] = useState(0);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
@@ -46,8 +49,20 @@ export function AuthProvider({ children }) {
     return data;
   };
 
+  // Re-reads the Firebase user (e.g. after they click the verification link)
+  // and forces a fresh ID token so the API sees email_verified=true.
+  const reloadCurrentUser = async () => {
+    const user = auth.currentUser;
+    if (!user) return null;
+    await user.reload();
+    await user.getIdToken(true);
+    setCurrentUser(auth.currentUser);
+    setUserVersion((v) => v + 1);
+    return auth.currentUser;
+  };
+
   return (
-    <AuthContext.Provider value={{ currentUser, dbUser, loading, logout, refreshDbUser }}>
+    <AuthContext.Provider value={{ currentUser, dbUser, loading, logout, refreshDbUser, reloadCurrentUser, userVersion }}>
       {children}
     </AuthContext.Provider>
   );

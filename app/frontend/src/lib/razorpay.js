@@ -43,7 +43,9 @@ export async function startSubscriptionCheckout({ plan, user, onSuccess, onFailu
   }
 
   const options = {
-    key: process.env.REACT_APP_RAZORPAY_KEY_ID,
+    // The server sends its own key so web can never run in a different
+    // Razorpay mode (test vs live) than the API.
+    key: data.key_id || process.env.REACT_APP_RAZORPAY_KEY_ID,
     subscription_id: data.subscription_id,
     name: "Ledger",
     description: `${plan === "monthly" ? "Monthly" : "Yearly"} Premium Subscription`,
@@ -53,8 +55,20 @@ export async function startSubscriptionCheckout({ plan, user, onSuccess, onFailu
       contact: user?.phone || "",
     },
     theme: { color: "#0F52BA" },
-    handler: async function () {
+    handler: async function (response) {
       try {
+        // Ask the server to confirm with Razorpay right away (it checks the
+        // signature and fetches the subscription itself). Access is never
+        // granted from the browser; if this fails the webhook still activates it.
+        try {
+          await api.post("/payments/verify", {
+            razorpay_payment_id: response?.razorpay_payment_id,
+            razorpay_subscription_id: response?.razorpay_subscription_id || data.subscription_id,
+            razorpay_signature: response?.razorpay_signature,
+          });
+        } catch {
+          /* fall through to the webhook path */
+        }
         // Refresh the local user/plan cache immediately — the webhook is the
         // source of truth, this just avoids a stale "free" plan flash.
         const latestUser = await onSuccess?.();

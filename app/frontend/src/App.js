@@ -14,6 +14,8 @@ import Terms from "@/pages/Terms";
 import Privacy from "@/pages/Privacy";
 import Refund from "@/pages/Refund";
 import PremiumUpgradeModal from "@/components/PremiumUpgradeModal";
+import VerifyEmail from "@/pages/Auth/VerifyEmail";
+import { needsEmailVerification } from "@/lib/firebase";
 
 function ProtectedRoute({ element }) {
   const { currentUser, loading } = useAuth();
@@ -27,6 +29,7 @@ function ProtectedRoute({ element }) {
   }
   
   if (!currentUser) return <Navigate to="/login" replace />;
+  if (needsEmailVerification(currentUser)) return <VerifyEmail />;
   return element;
 }
 
