@@ -32,7 +32,7 @@ export default function YearlySummaryTab({ yearly, fyStart }) {
                 <TableCell className="font-mono text-xs">
                   {MONTH_LABELS_SHORT[r.month - 1]} {String(r.year).slice(-2)}
                 </TableCell>
-                <TableCell className="text-right font-mono text-xs text-green-600">
+                <TableCell className="text-right font-mono text-xs text-income">
                   {r.personal_income ? formatINR(r.personal_income) : "—"}
                 </TableCell>
                 <TableCell className="text-right font-mono text-xs text-destructive">
@@ -41,7 +41,7 @@ export default function YearlySummaryTab({ yearly, fyStart }) {
                 <TableCell className="text-right font-mono text-xs text-foreground">
                   {r.personal_income || r.personal_expense ? formatINR(r.personal_net, { sign: true }) : "—"}
                 </TableCell>
-                <TableCell className="text-right font-mono text-xs text-green-600">
+                <TableCell className="text-right font-mono text-xs text-income">
                   {r.business_income ? formatINR(r.business_income) : "—"}
                 </TableCell>
                 <TableCell className="text-right font-mono text-xs text-destructive">
@@ -57,7 +57,7 @@ export default function YearlySummaryTab({ yearly, fyStart }) {
             ))}
             <TableRow className="bg-muted/50 hover:bg-muted/50">
               <TableCell className="font-display font-semibold text-sm">FY Total</TableCell>
-              <TableCell className="text-right font-mono text-xs font-semibold text-green-600">
+              <TableCell className="text-right font-mono text-xs font-semibold text-income">
                 {formatINR(totals.personal_income || 0)}
               </TableCell>
               <TableCell className="text-right font-mono text-xs font-semibold text-destructive">
@@ -66,7 +66,7 @@ export default function YearlySummaryTab({ yearly, fyStart }) {
               <TableCell className="text-right font-mono text-xs font-semibold text-foreground">
                 {formatINR(totals.personal_net || 0, { sign: true })}
               </TableCell>
-              <TableCell className="text-right font-mono text-xs font-semibold text-green-600">
+              <TableCell className="text-right font-mono text-xs font-semibold text-income">
                 {formatINR(totals.business_income || 0)}
               </TableCell>
               <TableCell className="text-right font-mono text-xs font-semibold text-destructive">

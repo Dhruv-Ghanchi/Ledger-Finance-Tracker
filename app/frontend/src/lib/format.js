@@ -20,8 +20,9 @@ export function formatINR(value, { compact = false, sign = false, isPaise = fals
   }
 
   const formatted = new Intl.NumberFormat("en-IN", {
+    // Paise are shown as two digits (₹1,250.50, not ₹1,250.5); whole rupees stay clean.
     maximumFractionDigits: 2,
-    minimumFractionDigits: 0,
+    minimumFractionDigits: Number.isInteger(Math.round(abs * 100) / 100) ? 0 : 2,
   }).format(abs);
   return `${prefix}₹${formatted}`;
 }
@@ -47,18 +48,23 @@ export const MONTH_LABELS_LONG = [
   "July", "August", "September", "October", "November", "December",
 ];
 
-export function getSubscriptionExpiry(dbUser, currentUser) {
+const fmtDate = (v) =>
+  new Date(v).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+
+// "05 Jun 2027" everywhere: a bare toLocaleDateString() follows the browser locale,
+// so 5/6/2027 meant 6 May to some users and 5 June to others. No guessed date while
+// the user record is still loading (the old signup+60-day guess was wrong: trial is 180).
+export function getSubscriptionExpiry(dbUser) {
   if (dbUser?.plan === "lifetime" || dbUser?.plan === "lifetimefree") return "Lifetime";
-  
-  if (dbUser?.subscription_expiry) return new Date(dbUser.subscription_expiry).toLocaleDateString();
-  if (dbUser?.trial_end) return new Date(dbUser.trial_end).toLocaleDateString();
-  
-  const createdAt = dbUser?.created_at || currentUser?.metadata?.creationTime;
-  if (createdAt) {
-    const d = new Date(createdAt);
-    d.setDate(d.getDate() + 60);
-    return d.toLocaleDateString();
-  }
-  
+  if (dbUser?.subscription_expiry) return fmtDate(dbUser.subscription_expiry);
+  if (dbUser?.trial_end) return fmtDate(dbUser.trial_end);
   return "";
+}
+// Chart axis ticks: one decimal below 10 units so 500 and 1,000 don't both read "1K".
+export function formatAxisTick(v) {
+  const a = Math.abs(v);
+  const unit = a >= 1e7 ? [1e7, "Cr"] : a >= 1e5 ? [1e5, "L"] : a >= 1e3 ? [1e3, "K"] : null;
+  if (!unit) return String(v);
+  const n = v / unit[0];
+  return `${Math.abs(n) < 10 ? Number(n.toFixed(1)) : Math.round(n)}${unit[1]}`;
 }

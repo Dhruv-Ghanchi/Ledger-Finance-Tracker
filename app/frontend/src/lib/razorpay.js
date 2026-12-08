@@ -57,12 +57,22 @@ export async function startSubscriptionCheckout({ plan, user, onSuccess, onFailu
       try {
         // Refresh the local user/plan cache immediately — the webhook is the
         // source of truth, this just avoids a stale "free" plan flash.
-        await api.post("/users/sync", {});
+        const latestUser = await onSuccess?.();
+        const expiry = latestUser?.subscription_expiry
+          ? new Date(latestUser.subscription_expiry).getTime()
+          : 0;
+        const isConfirmed = latestUser?.plan === plan &&
+          latestUser?.subscription_status === "active" &&
+          expiry > Date.now();
+
+        if (isConfirmed) {
+          toast.success("Payment confirmed. Premium access is active.");
+        } else {
+          toast.info("Payment received. Premium access will start after Razorpay confirms it.");
+        }
       } catch {
-        // non-fatal, webhook will settle this shortly regardless
+        toast.info("Payment received. Check your subscription shortly for confirmation.");
       }
-      toast.success("Payment successful! Your premium access will be active shortly.");
-      onSuccess?.();
     },
     modal: {
       ondismiss: function () {

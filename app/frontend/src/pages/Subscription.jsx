@@ -79,7 +79,11 @@ export default function SubscriptionPage() {
     startSubscriptionCheckout({
       plan,
       user: dbUser,
-      onSuccess: fetchSubscription,
+      onSuccess: async () => {
+        const latestUser = await refreshDbUser();
+        await fetchSubscription();
+        return latestUser;
+      },
     });
   };
 
@@ -193,7 +197,7 @@ export default function SubscriptionPage() {
                     >
                       <div className="text-left">
                         <div className="font-semibold text-foreground group-hover:text-background">Yearly</div>
-                        <div className="text-sm text-muted-foreground group-hover:text-background/80">₹51/year <span className="text-green-600 font-medium ml-1">(Save 61%)</span></div>
+                        <div className="text-sm text-muted-foreground group-hover:text-background/80">₹51/year <span className="text-income font-medium ml-1">(Save 61%)</span></div>
                       </div>
                     </Button>
                   </div>
@@ -219,7 +223,7 @@ export default function SubscriptionPage() {
                   )}
                   {onTrial && expiryDate && (
                     <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                      <AlertCircle className="w-4 h-4 text-blue-500" />
+                      <AlertCircle className="w-4 h-4 text-personal" />
                       <span>Trial active until <strong>{expiryDate}</strong>. Enjoy full premium access during your trial.</span>
                     </div>
                   )}
@@ -230,7 +234,7 @@ export default function SubscriptionPage() {
               {!isPremium && expiryDate && (
                 <div className="border-t border-border pt-4">
                   <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                    <AlertCircle className="w-4 h-4 text-yellow-500" />
+                    <AlertCircle className="w-4 h-4 text-warning" />
                     <span>Trial ended on <strong>{expiryDate}</strong>. Upgrade to continue with premium features.</span>
                   </div>
                 </div>
@@ -274,9 +278,9 @@ export default function SubscriptionPage() {
                     <div key={payment.id} className="flex items-center justify-between p-4 bg-muted/50 rounded-lg border border-border">
                       <div className="flex items-center gap-4">
                         <div className={`w-10 h-10 rounded-lg flex items-center justify-center ${
-                          payment.status === "captured" ? "bg-green-100 text-green-600" :
-                          payment.status === "failed" ? "bg-red-100 text-red-600" :
-                          "bg-yellow-100 text-yellow-600"
+                          payment.status === "captured" ? "bg-income/10 text-income" :
+                          payment.status === "failed" ? "bg-destructive/10 text-destructive" :
+                          "bg-warning/15 text-warning"
                         }`}>
                           {payment.status === "captured" && <CheckCircle2 className="w-5 h-5" />}
                           {payment.status === "failed" && <XCircle className="w-5 h-5" />}
@@ -285,7 +289,7 @@ export default function SubscriptionPage() {
                         <div>
                           <div className="font-medium">{payment.plan === "monthly" ? "Monthly Plan" : "Yearly Plan"}</div>
                           <div className="text-sm text-muted-foreground">
-                            {new Date(payment.created_at).toLocaleDateString()} · {payment.status}
+                            {new Date(payment.created_at).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })} · {payment.status}
                           </div>
                         </div>
                       </div>
@@ -320,11 +324,11 @@ export default function SubscriptionPage() {
                 <div className="space-y-3">
                   <h4 className="font-semibold">Premium (Monthly/Yearly)</h4>
                   <ul className="text-sm text-foreground space-y-2">
-                    <li className="flex items-center gap-2"><CheckCircle2 className="w-4 h-4 text-green-600" /> Unlimited entries</li>
-                    <li className="flex items-center gap-2"><CheckCircle2 className="w-4 h-4 text-green-600" /> Export data (CSV/Excel/PDF)</li>
-                    <li className="flex items-center gap-2"><CheckCircle2 className="w-4 h-4 text-green-600" /> Custom categories (unlimited)</li>
-                    <li className="flex items-center gap-2"><CheckCircle2 className="w-4 h-4 text-green-600" /> Advanced reports & analytics</li>
-                    <li className="flex items-center gap-2"><CheckCircle2 className="w-4 h-4 text-green-600" /> Priority support</li>
+                    <li className="flex items-center gap-2"><CheckCircle2 className="w-4 h-4 text-income" /> Unlimited entries</li>
+                    <li className="flex items-center gap-2"><CheckCircle2 className="w-4 h-4 text-income" /> Export data (CSV/Excel/PDF)</li>
+                    <li className="flex items-center gap-2"><CheckCircle2 className="w-4 h-4 text-income" /> Custom categories (unlimited)</li>
+                    <li className="flex items-center gap-2"><CheckCircle2 className="w-4 h-4 text-income" /> Advanced reports & analytics</li>
+                    <li className="flex items-center gap-2"><CheckCircle2 className="w-4 h-4 text-income" /> Priority support</li>
                   </ul>
                 </div>
               </div>

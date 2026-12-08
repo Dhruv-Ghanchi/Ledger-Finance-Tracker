@@ -93,7 +93,7 @@ export default function DailyEntriesTab({ entries, categories, onEdit, onDeleted
             <SelectItem value="expense">Expense</SelectItem>
           </SelectContent>
         </Select>
-        <div className="sm:ml-auto w-full sm:w-auto text-xs font-mono text-muted-foreground text-right mt-2 sm:mt-0">
+        <div className="sm:ml-auto w-full sm:w-auto text-xs font-mono text-muted-foreground text-right">
           {filtered.length} of {entries.length}
         </div>
       </div>
@@ -126,7 +126,7 @@ export default function DailyEntriesTab({ entries, categories, onEdit, onDeleted
             )}
             {filtered.map((e) => (
               <TableRow key={e.id} className="hover:bg-muted/40" data-testid={`entry-row-${e.id}`}>
-                <TableCell className="font-mono text-xs">{formatLongDate(e.date)}</TableCell>
+                <TableCell className="font-mono text-xs whitespace-nowrap">{formatLongDate(e.date)}</TableCell>
                 <TableCell>
                   <span
                     className={`inline-block text-[10px] uppercase tracking-widest font-semibold px-2 py-0.5 rounded ${
@@ -138,7 +138,7 @@ export default function DailyEntriesTab({ entries, categories, onEdit, onDeleted
                 </TableCell>
                 <TableCell className="text-xs uppercase tracking-widest">
                   {e.type === "income" ? (
-                    <span className="text-green-600">▲ Income</span>
+                    <span className="text-income">▲ Income</span>
                   ) : (
                     <span className="text-destructive">▼ Expense</span>
                   )}
@@ -148,8 +148,8 @@ export default function DailyEntriesTab({ entries, categories, onEdit, onDeleted
                   {e.note}
                 </TableCell>
                 <TableCell
-                  className={`text-right font-mono font-semibold ${
-                    e.type === "income" ? "text-green-600" : "text-foreground"
+                  className={`text-right font-mono font-semibold whitespace-nowrap ${
+                    e.type === "income" ? "text-income" : "text-foreground"
                   }`}
                 >
                   {e.type === "expense" ? "-" : "+"}

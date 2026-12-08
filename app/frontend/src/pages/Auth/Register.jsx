@@ -18,6 +18,18 @@ export default function Register() {
   const [promoCode, setPromoCode] = useState("");
   const navigate = useNavigate();
 
+  const notifyPromoResult = (status) => {
+    if (status === "applied") {
+      toast.success("Promo code applied.");
+    } else if (status === "exhausted") {
+      toast.error("Your account is ready, but this promo offer has ended.");
+    } else if (status === "already_used") {
+      toast.error("Your account is ready, but you have already redeemed a promo code.");
+    } else {
+      toast.error("Your account is ready, but the promo code was not valid.");
+    }
+  };
+
   const handleSuccess = () => {
     const params = new URLSearchParams(window.location.search);
     const intent = params.get("intent");
@@ -39,39 +51,49 @@ export default function Register() {
       return;
     }
     try {
-      const userCred = await createUserWithEmailAndPassword(auth, email, password);
-      try {
-        await api.post("/users/sync", { 
-          name: `${firstName} ${lastName}`.trim(), 
-          phone: phone,
-          promo_code: promoCode
-        });
-      } catch (err) {
-        console.error("Failed to sync profile data", err);
-      }
-      handleSuccess();
+      await createUserWithEmailAndPassword(auth, email, password);
     } catch (error) {
       toast.error("Failed to register: " + error.message);
+      return;
     }
+
+    try {
+      const { data } = await api.post("/users/sync", {
+        name: `${firstName} ${lastName}`.trim(),
+        phone,
+        promo_code: promoCode,
+      });
+      if (promoCode.trim()) notifyPromoResult(data?.promo_status);
+    } catch {
+      toast.error("Account created, but Ledger could not finish setup. Check your connection and try again.");
+      handleSuccess();
+      return;
+    }
+
+    handleSuccess();
   };
 
   const handleGoogleLogin = async () => {
+    let user;
     try {
       const result = await signInWithPopup(auth, googleProvider);
-      const user = result.user;
-      try {
-        await api.post("/users/sync", { 
-          name: user.displayName, 
-          profile_picture: user.photoURL,
-          promo_code: promoCode
-        });
-      } catch (err) {
-        console.error("Failed to sync google profile data", err);
-      }
-      handleSuccess();
+      user = result.user;
     } catch (error) {
       toast.error("Failed to register with Google: " + error.message);
+      return;
     }
+
+    try {
+      const { data } = await api.post("/users/sync", {
+        name: user.displayName,
+        profile_picture: user.photoURL,
+        promo_code: promoCode,
+      });
+      if (promoCode.trim()) notifyPromoResult(data?.promo_status);
+    } catch {
+      toast.error("Google sign-in succeeded, but Ledger could not finish setup. Check your connection and try again.");
+    }
+    handleSuccess();
   };
 
   return (

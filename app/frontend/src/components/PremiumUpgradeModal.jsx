@@ -13,7 +13,7 @@ import { useAuth } from "@/context/AuthContext";
 
 export default function PremiumUpgradeModal() {
   const [open, setOpen] = useState(false);
-  const { dbUser } = useAuth();
+  const { dbUser, refreshDbUser } = useAuth();
   const [loading, setLoading] = useState(null);
 
   useEffect(() => {
@@ -27,7 +27,11 @@ export default function PremiumUpgradeModal() {
     await startSubscriptionCheckout({
       plan: planType,
       user: dbUser,
-      onSuccess: () => setOpen(false),
+      onSuccess: async () => {
+        const latestUser = await refreshDbUser();
+        setOpen(false);
+        return latestUser;
+      },
     });
     setLoading(null);
   };
@@ -48,17 +52,17 @@ export default function PremiumUpgradeModal() {
         <div className="px-6 py-6 space-y-6">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div className="flex flex-col items-center text-center p-3 rounded-lg bg-muted/50">
-              <Zap className="w-6 h-6 mb-2 text-blue-500" />
+              <Zap className="w-6 h-6 mb-2 text-personal" />
               <div className="font-semibold text-sm">Ledger AI</div>
               <div className="text-xs text-muted-foreground mt-1">Chat to log and query expenses</div>
             </div>
             <div className="flex flex-col items-center text-center p-3 rounded-lg bg-muted/50">
-              <Scan className="w-6 h-6 mb-2 text-green-500" />
+              <Scan className="w-6 h-6 mb-2 text-income" />
               <div className="font-semibold text-sm">Smart Scanner</div>
               <div className="text-xs text-muted-foreground mt-1">Extract data from receipts instantly</div>
             </div>
             <div className="flex flex-col items-center text-center p-3 rounded-lg bg-muted/50">
-              <FileText className="w-6 h-6 mb-2 text-orange-500" />
+              <FileText className="w-6 h-6 mb-2 text-warning" />
               <div className="font-semibold text-sm">PDF Reports</div>
               <div className="text-xs text-muted-foreground mt-1">Download official monthly invoices</div>
             </div>

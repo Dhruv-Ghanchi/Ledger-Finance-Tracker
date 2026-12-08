@@ -1,3 +1,4 @@
+import { CHART } from "@/lib/chartTheme";
 import React, { useState } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "@/context/AuthContext";
@@ -159,7 +160,7 @@ export default function Landing() {
         {/* Hero Section */}
         <section className="w-full py-24 md:py-32 flex flex-col items-center text-center px-4">
           <div className="inline-flex items-center rounded-full border border-border px-3 py-1 text-sm mb-8 bg-muted/50 backdrop-blur text-muted-foreground">
-            <Zap className="h-4 w-4 mr-2 text-yellow-500" />
+            <Zap className="h-4 w-4 mr-2 text-warning" />
             <span>KOIN AI & Smart OCR now live</span>
           </div>
           <h1 className="font-display text-5xl md:text-7xl font-bold tracking-tight mb-6 max-w-4xl leading-tight">
@@ -182,7 +183,7 @@ export default function Landing() {
           </div>
           
           <div className="mt-8 flex items-center justify-center gap-2 text-sm text-muted-foreground">
-            <ShieldCheck className="h-4 w-4 text-green-500" />
+            <ShieldCheck className="h-4 w-4 text-income" />
             <span>Secured by Firebase Authentication</span>
           </div>
 
@@ -229,12 +230,12 @@ export default function Landing() {
                    </div>
                    <div className="bg-card border border-border p-6 rounded-md shadow-sm">
                      <div className="overline text-muted-foreground">Net · Personal</div>
-                     <div className="font-mono text-2xl font-semibold tracking-tight mt-3 text-blue-600">₹68,150</div>
+                     <div className="font-mono text-2xl font-semibold tracking-tight mt-3 text-personal">₹68,150</div>
                      <div className="text-xs text-muted-foreground mt-2 font-mono">Surplus</div>
                    </div>
                    <div className="bg-card border border-border p-6 rounded-md shadow-sm">
                      <div className="overline text-muted-foreground">Net · Business</div>
-                     <div className="font-mono text-2xl font-semibold tracking-tight mt-3 text-purple-600">₹14,000</div>
+                     <div className="font-mono text-2xl font-semibold tracking-tight mt-3 text-personal">₹14,000</div>
                      <div className="text-xs text-muted-foreground mt-2 font-mono">Surplus</div>
                    </div>
                  </div>
@@ -309,11 +310,11 @@ export default function Landing() {
                        { label: "Jul", income: 85000, expense: 49000 },
                        { label: "Aug", income: 124500, expense: 42350 },
                      ]} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-                       <CartesianGrid strokeDasharray="2 4" stroke="#E4E4E7" vertical={false} />
-                       <XAxis dataKey="label" tick={{ fontSize: 10, fontFamily: "JetBrains Mono" }} stroke="#71717A" axisLine={false} tickLine={false} />
-                       <YAxis tick={{ fontSize: 10, fontFamily: "JetBrains Mono" }} stroke="#71717A" axisLine={false} tickLine={false} tickFormatter={(v) => (v >= 1e3 ? `${(v/1e3).toFixed(0)}K` : v)} />
-                       <Bar dataKey="income" name="Income" fill="#059669" radius={[2,2,0,0]} maxBarSize={16} />
-                       <Bar dataKey="expense" name="Expense" fill="#EF4444" radius={[2,2,0,0]} maxBarSize={16} />
+                       <CartesianGrid strokeDasharray="2 4" stroke={CHART.grid} vertical={false} />
+                       <XAxis dataKey="label" tick={{ fontSize: 10, fontFamily: "JetBrains Mono" }} stroke={CHART.axis} axisLine={false} tickLine={false} />
+                       <YAxis tick={{ fontSize: 10, fontFamily: "JetBrains Mono" }} stroke={CHART.axis} axisLine={false} tickLine={false} tickFormatter={(v) => (v >= 1e3 ? `${(v/1e3).toFixed(0)}K` : v)} />
+                       <Bar dataKey="income" name="Income" fill={CHART.income} radius={[2,2,0,0]} maxBarSize={16} />
+                       <Bar dataKey="expense" name="Expense" fill={CHART.expense} radius={[2,2,0,0]} maxBarSize={16} />
                      </BarChart>
                    </ResponsiveContainer>
                  </div>
@@ -362,7 +363,7 @@ export default function Landing() {
                    
                    {/* Scope toggle */}
                    <div className="grid grid-cols-2 gap-2 mt-1 mb-4">
-                     <button className="h-11 rounded-md border text-sm font-medium transition-all bg-personal border-personal text-white">Personal</button>
+                     <button className="h-11 rounded-md border text-sm font-medium transition-all bg-personal border-personal text-primary-foreground">Personal</button>
                      <button className="h-11 rounded-md border text-sm font-medium transition-all bg-card border-border text-business pointer-events-none">Business</button>
                    </div>
 
@@ -392,7 +393,7 @@ export default function Landing() {
 
                    <div className="mb-6">
                      <label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground block mb-1">Note (optional)</label>
-                     <textarea readOnly className="w-full min-h-[70px] bg-background border border-input rounded-md p-3 text-sm focus:outline-none pointer-events-none resize-none text-muted-foreground">Weekly supermarket run</textarea>
+                     <textarea readOnly className="w-full min-h-[70px] bg-background border border-input rounded-md p-3 text-sm focus:outline-none pointer-events-none resize-none text-muted-foreground" defaultValue="Weekly supermarket run" />
                    </div>
                    
                    <div className="flex justify-end gap-2">
@@ -561,14 +562,14 @@ export default function Landing() {
                    
                    <div className="space-y-6">
                      <div className="flex items-center gap-4 text-muted-foreground hover:text-foreground transition-colors group">
-                       <div className="w-10 h-10 rounded-full bg-background border border-border flex items-center justify-center group-hover:border-red-500/30 transition-colors">
-                         <Mail className="w-4 h-4 text-red-500" />
+                       <div className="w-10 h-10 rounded-full bg-background border border-border flex items-center justify-center group-hover:border-destructive/30 transition-colors">
+                         <Mail className="w-4 h-4 text-destructive" />
                        </div>
                        <span className="text-sm font-medium">dhruvghanchi.1@gmail.com</span>
                      </div>
                      <div className="flex items-center gap-4 text-muted-foreground hover:text-foreground transition-colors group">
-                       <div className="w-10 h-10 rounded-full bg-background border border-border flex items-center justify-center group-hover:border-green-500/30 transition-colors">
-                         <Phone className="w-4 h-4 text-green-500" />
+                       <div className="w-10 h-10 rounded-full bg-background border border-border flex items-center justify-center group-hover:border-income/30 transition-colors">
+                         <Phone className="w-4 h-4 text-income" />
                        </div>
                        <span className="text-sm font-medium">+91 9867783783</span>
                      </div>
@@ -578,17 +579,17 @@ export default function Landing() {
                 <div className="mt-12 md:mt-0">
                   <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground mb-4">Follow me</h4>
                   <div className="flex items-center gap-3">
-                    <a href="https://www.linkedin.com/in/dhruv-ghanchi/" target="_blank" rel="noopener noreferrer" className="w-10 h-10 rounded-full bg-background border border-border flex items-center justify-center hover:bg-blue-500/10 hover:border-blue-500/30 transition-all hover:-translate-y-1 group">
-                      <Linkedin className="w-4 h-4 text-muted-foreground group-hover:text-blue-600 transition-colors" />
+                    <a href="https://www.linkedin.com/in/dhruv-ghanchi/" target="_blank" rel="noopener noreferrer" className="w-10 h-10 rounded-full bg-background border border-border flex items-center justify-center hover:bg-personal/10 hover:border-personal/30 transition-all hover:-translate-y-1 group">
+                      <Linkedin className="w-4 h-4 text-muted-foreground group-hover:text-personal transition-colors" />
                     </a>
                     <a href="https://github.com/Dhruv-Ghanchi" target="_blank" rel="noopener noreferrer" className="w-10 h-10 rounded-full bg-background border border-border flex items-center justify-center hover:bg-foreground/10 hover:border-foreground/30 transition-all hover:-translate-y-1 group">
                       <Github className="w-4 h-4 text-muted-foreground group-hover:text-foreground transition-colors" />
                     </a>
-                    <a href="mailto:dhruvghanchi.1@gmail.com" target="_blank" rel="noopener noreferrer" className="w-10 h-10 rounded-full bg-background border border-border flex items-center justify-center hover:bg-red-500/10 hover:border-red-500/30 transition-all hover:-translate-y-1 group">
-                      <GmailIcon className="w-4 h-4 text-muted-foreground group-hover:text-red-600 transition-colors" />
+                    <a href="mailto:dhruvghanchi.1@gmail.com" target="_blank" rel="noopener noreferrer" className="w-10 h-10 rounded-full bg-background border border-border flex items-center justify-center hover:bg-destructive/10 hover:border-destructive/30 transition-all hover:-translate-y-1 group">
+                      <GmailIcon className="w-4 h-4 text-muted-foreground group-hover:text-destructive/80 transition-colors" />
                     </a>
-                    <a href="https://wa.me/919867783783" target="_blank" rel="noopener noreferrer" className="w-10 h-10 rounded-full bg-background border border-border flex items-center justify-center hover:bg-green-500/10 hover:border-green-500/30 transition-all hover:-translate-y-1 group">
-                      <MessageSquare className="w-4 h-4 text-muted-foreground group-hover:text-green-600 transition-colors" />
+                    <a href="https://wa.me/919867783783" target="_blank" rel="noopener noreferrer" className="w-10 h-10 rounded-full bg-background border border-border flex items-center justify-center hover:bg-income/10 hover:border-income/30 transition-all hover:-translate-y-1 group">
+                      <MessageSquare className="w-4 h-4 text-muted-foreground group-hover:text-income/80 transition-colors" />
                     </a>
                   </div>
                 </div>

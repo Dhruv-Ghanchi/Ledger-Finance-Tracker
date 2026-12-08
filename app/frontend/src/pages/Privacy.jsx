@@ -19,7 +19,7 @@ export default function Privacy() {
         <h1 className="font-display text-4xl font-semibold tracking-tight mb-8">Privacy Policy</h1>
         
         <div className="prose prose-invert max-w-none space-y-6">
-          <p className="text-muted-foreground"><strong>Last updated:</strong> August 10, 2026</p>
+          <p className="text-muted-foreground"><strong>Last updated:</strong> December 7, 2026</p>
 
           <p>This policy covers Ledger on the web and on our Android and iOS applications.</p>
 
@@ -45,7 +45,7 @@ export default function Privacy() {
 
           <h2>3. Data Storage & Security</h2>
           <ul>
-            <li>Data is stored in a secure MongoDB database with encryption at rest</li>
+            <li>Data is stored in a PostgreSQL database hosted on AWS, with nightly backups stored encrypted in Amazon S3</li>
             <li>All API communications use HTTPS/TLS encryption</li>
             <li>Authentication is handled by Firebase Auth (industry-standard OAuth2/OIDC)</li>
             <li>We implement role-based access control - users can only access their own data</li>
@@ -57,10 +57,11 @@ export default function Privacy() {
           <ul>
             <li><strong>Firebase Authentication:</strong> For user authentication and identity management</li>
             <li><strong>Razorpay:</strong> For subscription payment processing</li>
-            <li><strong>MongoDB Atlas:</strong> For database hosting</li>
-            <li><strong>AI Providers (Google Gemini, with Groq as a fallback):</strong> We use external AI APIs to power KOIN AI and Smart Receipt Scanning. When you use these features, minimal required text data is sent to these providers for processing. <strong>Your data is NOT used to train their AI models.</strong></li>
+            <li><strong>Amazon Web Services (AWS):</strong> Hosts our servers and PostgreSQL database</li>
+            <li><strong>Google Gemini (AI):</strong> When you import a statement or receipt, <strong>the uploaded document itself (PDF pages or photo, including any names, account numbers and transactions it shows) is sent to Google's Gemini API</strong> so the transactions can be read. Your category names are sent with it so results match your categories. KOIN AI chat messages, with a summary of your entries, are also processed by Gemini.</li>
+            <li><strong>Groq (AI fallback):</strong> If Gemini is unavailable, KOIN AI chat messages may be processed by Groq instead. Documents you import are never sent to Groq.</li>
           </ul>
-          <p>These providers have their own privacy policies. We only share the minimum data necessary for them to provide their services.</p>
+          <p>These providers have their own privacy policies (see <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noopener noreferrer">Gemini API terms</a>). We only share the data each feature needs. If you do not want a document sent to Google, do not use import or KOIN AI; you can always add entries by hand.</p>
           
           <h2>5. Uploaded Files & Receipts (Ephemeral Storage)</h2>
           <p>When you upload an image of a receipt or a bank statement CSV/Excel file for the Smart Scanner to process:</p>
@@ -96,7 +97,7 @@ export default function Privacy() {
           <p>Ledger is not intended for users under 18. We do not knowingly collect personal information from children under 18. If you become aware that a child has provided us with personal information, please contact us immediately.</p>
 
           <h2>10. International Transfers</h2>
-          <p>Your data is stored on MongoDB Atlas infrastructure hosted on AWS in the Mumbai, India region (ap-south-1). We do not transfer your data outside India unless required by law.</p>
+          <p>Your account data is stored on AWS servers. When you use import or KOIN AI, the content involved is processed by Google (and, for chat, possibly Groq), whose servers may be outside India.</p>
 
           <h2>11. Changes to This Policy</h2>
           <p>We may update this Privacy Policy from time to time. We will notify you of any material changes by posting the new policy on this page and updating the "Last updated" date.</p>

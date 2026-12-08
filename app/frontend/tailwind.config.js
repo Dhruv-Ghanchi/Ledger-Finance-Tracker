@@ -43,6 +43,11 @@ module.exports = {
           DEFAULT: 'hsl(var(--destructive))',
           foreground: 'hsl(var(--destructive-foreground))'
         },
+        personal: 'hsl(var(--personal))',
+        business: 'hsl(var(--business))',
+        income: 'hsl(var(--income))',
+        expense: 'hsl(var(--expense))',
+        warning: 'hsl(var(--warning))',
         border: 'hsl(var(--border))',
         input: 'hsl(var(--input))',
         ring: 'hsl(var(--ring))',

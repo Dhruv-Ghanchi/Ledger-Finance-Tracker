@@ -13,7 +13,10 @@ export function hasPremiumAccess(dbUser) {
   }
 
   // Paid subscription.
-  if (dbUser.subscription_status === "active" && dbUser.subscription_expiry) {
+  if (
+    ["active", "cancelled"].includes(dbUser.subscription_status) &&
+    dbUser.subscription_expiry
+  ) {
     return new Date(dbUser.subscription_expiry).getTime() > Date.now();
   }
 

@@ -109,16 +109,18 @@ export default function CategoriesManager({ open, onOpenChange, categories, onCh
                 </div>
                 <div className="border border-border rounded-md divide-y divide-border">
                   {grouped[key].map((c) => (
-                    <div key={c.id} className="flex items-center justify-between px-3 py-2">
-                      <div className="flex items-center gap-2 text-sm">
-                        {c.is_preset && <Lock className="w-3 h-3 text-muted-foreground" />}
-                        <span className={c.is_preset && isFreeUser ? "text-muted-foreground" : ""}>{c.name}</span>
+                    <div key={c.id} className="flex min-h-11 items-center justify-between gap-3 px-3 py-2">
+                      <div className="flex min-w-0 items-center gap-2 text-sm">
+                        <span className="flex w-3 shrink-0 justify-center">
+                          {c.is_preset && <Lock className="w-3 h-3 text-muted-foreground" />}
+                        </span>
+                        <span className={`truncate ${c.is_preset && isFreeUser ? "text-muted-foreground" : ""}`}>{c.name}</span>
                       </div>
                       {!c.is_preset && !isFreeUser && (
                         <Button
                           variant="ghost"
                           size="icon"
-                          className="h-7 w-7 text-destructive"
+                          className="h-7 w-7 shrink-0 text-destructive"
                           onClick={() => del(c.id)}
                           data-testid={`del-cat-${c.id}`}
                         >
@@ -126,7 +128,7 @@ export default function CategoriesManager({ open, onOpenChange, categories, onCh
                         </Button>
                       )}
                       {c.is_preset && isFreeUser && (
-                        <span className="text-xs text-muted-foreground mr-2">Locked</span>
+                        <span className="shrink-0 text-xs text-muted-foreground">Locked</span>
                       )}
                     </div>
                   ))}

@@ -1,5 +1,6 @@
+import { CHART, PIE_COLORS } from "@/lib/chartTheme";
 import React from "react";
-import { formatINR, MONTH_LABELS_LONG } from "@/lib/format";
+import { formatAxisTick, formatINR, MONTH_LABELS_LONG } from "@/lib/format";
 import { fyLabel, fyMonths } from "@/lib/fy";
 import { ArrowUpRight, ArrowDownRight, TrendingUp } from "lucide-react";
 import {
@@ -12,7 +13,11 @@ function Kpi({ label, value, sub, tone = "default", testId }) {
   return (
     <div className="bg-card border border-border p-6 rounded-md hover-lift" data-testid={testId}>
       <div className="overline">{label}</div>
-      <div className={`font-mono text-2xl sm:text-3xl font-semibold tracking-tight mt-3 ${toneClass}`}>
+      {/* nowrap keeps the sign with the amount; six cards share a row at lg, so step the size down there */}
+      <div
+        className={`font-mono text-2xl sm:text-3xl lg:text-2xl 2xl:text-3xl font-semibold tracking-tight mt-3 whitespace-nowrap overflow-hidden text-ellipsis ${toneClass}`}
+        title={typeof value === "string" ? value : undefined}
+      >
         {value}
       </div>
       {sub && <div className="text-xs text-muted-foreground mt-2 font-mono">{sub}</div>}
@@ -45,7 +50,6 @@ export default function OverviewSection({ monthly, yearly, year, month, fyStart,
     .map(([name, value]) => ({ name, value }))
     .sort((a, b) => b.value - a.value)
     .slice(0, 8);
-  const PIE_COLORS = ["#0F52BA", "#059669", "#F59E0B", "#DC2626", "#7C3AED", "#0891B2", "#DB2777", "#65A30D"];
 
   // Line: FY net trend
   const lineData = (yearly?.rows || []).map((r) => ({
@@ -131,17 +135,17 @@ export default function OverviewSection({ monthly, yearly, year, month, fyStart,
           <div className="h-[280px]">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={barData} margin={{ top: 10, right: 10, left: -10, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="2 4" stroke="#E4E4E7" vertical={false} />
-                <XAxis dataKey="label" tick={{ fontSize: 11, fontFamily: "JetBrains Mono" }} stroke="#71717A" />
+                <CartesianGrid strokeDasharray="2 4" stroke={CHART.grid} vertical={false} />
+                <XAxis dataKey="label" tick={{ fontSize: 11, fontFamily: "JetBrains Mono" }} stroke={CHART.axis} />
                 <YAxis
                   tick={{ fontSize: 11, fontFamily: "JetBrains Mono" }}
-                  stroke="#71717A"
-                  tickFormatter={(v) => (v >= 1e5 ? `${(v/1e5).toFixed(0)}L` : v >= 1e3 ? `${(v/1e3).toFixed(0)}K` : v)}
+                  stroke={CHART.axis}
+                  tickFormatter={formatAxisTick}
                 />
-                <Tooltip formatter={(v) => formatINR(v)} cursor={{ fill: "#F4F4F5" }} />
+                <Tooltip formatter={(v) => formatINR(v)} cursor={{ fill: CHART.cursor }} />
                 <Legend wrapperStyle={{ fontSize: 12, fontFamily: "IBM Plex Sans" }} iconType="square" />
-                <Bar dataKey="income" name="Income" fill="#059669" radius={[2,2,0,0]} maxBarSize={22} />
-                <Bar dataKey="expense" name="Expense" fill="#EF4444" radius={[2,2,0,0]} maxBarSize={22} />
+                <Bar dataKey="income" name="Income" fill={CHART.income} radius={[2,2,0,0]} maxBarSize={22} />
+                <Bar dataKey="expense" name="Expense" fill={CHART.expense} radius={[2,2,0,0]} maxBarSize={22} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -201,22 +205,22 @@ export default function OverviewSection({ monthly, yearly, year, month, fyStart,
           </div>
           <div className="flex items-center gap-1 text-xs font-mono">
             {yearly?.totals?.total_net >= 0
-              ? <span className="text-green-600 flex items-center"><ArrowUpRight className="w-3 h-3" /> {formatINR(yearly?.totals?.total_net || 0, { compact: true })}</span>
+              ? <span className="text-income flex items-center"><ArrowUpRight className="w-3 h-3" /> {formatINR(yearly?.totals?.total_net || 0, { compact: true })}</span>
               : <span className="text-destructive flex items-center"><ArrowDownRight className="w-3 h-3" /> {formatINR(yearly?.totals?.total_net || 0, { compact: true })}</span>}
           </div>
         </div>
         <div className="h-[220px]">
           <ResponsiveContainer width="100%" height="100%">
             <LineChart data={lineData} margin={{ top: 10, right: 10, left: -10, bottom: 0 }}>
-              <CartesianGrid strokeDasharray="2 4" stroke="#E4E4E7" vertical={false} />
-              <XAxis dataKey="label" tick={{ fontSize: 11, fontFamily: "JetBrains Mono" }} stroke="#71717A" />
+              <CartesianGrid strokeDasharray="2 4" stroke={CHART.grid} vertical={false} />
+              <XAxis dataKey="label" tick={{ fontSize: 11, fontFamily: "JetBrains Mono" }} stroke={CHART.axis} />
               <YAxis
                 tick={{ fontSize: 11, fontFamily: "JetBrains Mono" }}
-                stroke="#71717A"
-                tickFormatter={(v) => (Math.abs(v) >= 1e5 ? `${(v/1e5).toFixed(0)}L` : Math.abs(v) >= 1e3 ? `${(v/1e3).toFixed(0)}K` : v)}
+                stroke={CHART.axis}
+                tickFormatter={formatAxisTick}
               />
               <Tooltip formatter={(v) => formatINR(v, { sign: true })} />
-              <Line type="monotone" dataKey="net" stroke="#09090B" strokeWidth={2} dot={{ r: 3, fill: "#09090B" }} activeDot={{ r: 5 }} />
+              <Line type="monotone" dataKey="net" stroke={CHART.net} strokeWidth={2} dot={{ r: 3, fill: CHART.net }} activeDot={{ r: 5 }} />
             </LineChart>
           </ResponsiveContainer>
         </div>

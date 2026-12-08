@@ -3,6 +3,7 @@ import { useNavigate, Link } from "react-router-dom";
 import { signInWithEmailAndPassword, signInWithPopup, sendPasswordResetEmail, googleProvider, auth } from "@/lib/firebase";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
+import { api } from "@/lib/api";
 
 export default function Login() {
   const [email, setEmail] = useState("");
@@ -23,19 +24,37 @@ export default function Login() {
     e.preventDefault();
     try {
       await signInWithEmailAndPassword(auth, email, password);
-      handleSuccess();
     } catch (error) {
       toast.error("Failed to login: " + error.message);
+      return;
     }
+
+    try {
+      await api.post("/users/sync", {});
+    } catch {
+      toast.error(
+        "You are signed in, but Ledger could not sync your account. Check your connection and try again."
+      );
+    }
+    handleSuccess();
   };
 
   const handleGoogleLogin = async () => {
     try {
       await signInWithPopup(auth, googleProvider);
-      handleSuccess();
     } catch (error) {
       toast.error("Failed to login with Google: " + error.message);
+      return;
     }
+
+    try {
+      await api.post("/users/sync", {});
+    } catch {
+      toast.error(
+        "You are signed in, but Ledger could not sync your account. Check your connection and try again."
+      );
+    }
+    handleSuccess();
   };
 
   const handleForgotPassword = async () => {

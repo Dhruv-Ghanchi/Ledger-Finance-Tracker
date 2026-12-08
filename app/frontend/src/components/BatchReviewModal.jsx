@@ -80,7 +80,7 @@ export default function BatchReviewModal({ open, onOpenChange, initialEntries, c
     setLoading(true);
     try {
       const res = await api.post("/entries/import/confirm", { entries });
-      toast.success(`Successfully imported ${res.data.inserted_count} entries!`);
+      toast.success(`Imported ${res.data.inserted_count} entries${res.data.skipped_duplicates ? ` (${res.data.skipped_duplicates} duplicates skipped)` : ""}.`);
       onOpenChange(false);
       if (onSaved) onSaved(entries);
     } catch (err) {

@@ -13,7 +13,7 @@ describe("AdvisorCard", () => {
   it("shows the advisor name and experience", () => {
     render(<AdvisorCard />);
     expect(
-      screen.getByText("Chandrakant B. Ghanchi (16+ Yrs)")
+      screen.getByText(/Chandrakant B\. Ghanchi · 16\+ years/)
     ).toBeInTheDocument();
   });
 
@@ -56,9 +56,9 @@ describe("AdvisorCard", () => {
     expect(container.querySelectorAll("a")).toHaveLength(4);
   });
 
-  it("uses the brand blue (#0F52BA) accent in the icon block", () => {
+  it("uses the brand blue (personal token) accent in the icon block", () => {
     const { container } = render(<AdvisorCard />);
-    const iconBox = container.querySelector(".bg-\\[\\#0F52BA\\]");
+    const iconBox = container.querySelector(".bg-personal");
     expect(iconBox).toBeTruthy();
   });
 });

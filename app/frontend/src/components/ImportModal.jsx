@@ -40,11 +40,11 @@ export default function ImportModal({ open, onOpenChange, onParsed }) {
 
   const handleFile = (selectedFile) => {
     setError(null);
-    const allowedExtensions = [".jpeg", ".jpg", ".png", ".pdf", ".doc", ".docx", ".xls", ".xlsx"];
+    const allowedExtensions = [".jpeg", ".jpg", ".png", ".webp", ".pdf", ".csv", ".xlsx"];
     const ext = "." + selectedFile.name.split(".").pop().toLowerCase();
     
     if (!allowedExtensions.includes(ext)) {
-      setError("Invalid file type. Please upload an image, PDF, Word, or Excel document.");
+      setError("Invalid file type. Please upload a bill photo, PDF statement, CSV or XLSX file.");
       return;
     }
     
@@ -114,7 +114,7 @@ export default function ImportModal({ open, onOpenChange, onParsed }) {
             ref={inputRef}
             type="file"
             className="hidden"
-            accept=".jpeg,.jpg,.png,.pdf,.doc,.docx,.xls,.xlsx"
+            accept=".jpeg,.jpg,.png,.webp,.pdf,.csv,.xlsx"
             onChange={handleChange}
             disabled={loading}
           />
@@ -141,7 +141,7 @@ export default function ImportModal({ open, onOpenChange, onParsed }) {
               </div>
               <h3 className="font-semibold text-sm mb-1">Drag & drop your file here</h3>
               <p className="text-xs text-muted-foreground mb-4">
-                Supports JPG, PNG, PDF, DOC, XLS
+                Bills (JPG, PNG, PDF) · Statements (PDF, CSV, XLSX), multi-page OK
               </p>
               <Button onClick={() => inputRef.current?.click()} variant="outline" size="sm" className="bg-background shadow-sm hover:bg-muted">
                 Browse Files

@@ -29,6 +29,17 @@
 
     --personal: 217 82% 39%;   /* #0F52BA - Blue */
     --business: 38 92% 50%;    /* #F59E0B - Amber/Orange */
+    --income: 161 94% 30%;     /* #059669 */
+    --expense: 0 84% 60%;      /* #EF4444 */
+    --warning: 38 92% 50%;
+    --chart-1: 217 82% 39%;
+    --chart-2: 161 94% 30%;
+    --chart-3: 38 92% 50%;
+    --chart-4: 0 72% 51%;
+    --chart-5: 262 83% 58%;
+    --chart-6: 192 91% 36%;
+    --chart-7: 330 81% 50%;
+    --chart-8: 84 81% 34%;
   }
 }
 
@@ -96,21 +107,23 @@ h1, h2, h3, h4, h5, h6, .font-display {
 }
 
 /* Personal / Business accents */
-.text-personal { color: #0F52BA; }
-.text-business { color: #F59E0B; }
-.bg-personal { background-color: #0F52BA; color: #fff; }
-.bg-business { background-color: #F59E0B; color: #fff; }
-.bg-personal-soft { background-color: #DBEAFE; color: #1E3A8A; }
-.bg-business-soft { background-color: #FEF3C7; color: #92400E; }
-.border-personal { border-color: #0F52BA; }
-.border-business { border-color: #F59E0B; }
+.text-personal { color: hsl(var(--personal)); }
+.text-business { color: hsl(var(--business)); }
+.bg-personal { background-color: hsl(var(--personal)); color: hsl(var(--primary-foreground)); }
+.bg-business { background-color: hsl(var(--business)); color: hsl(var(--primary-foreground)); }
+.bg-personal-soft { background-color: hsl(var(--personal) / 0.12); color: hsl(var(--personal)); }
+.bg-business-soft { background-color: hsl(var(--business) / 0.15); color: hsl(38 92% 30%); }
+.border-personal { border-color: hsl(var(--personal)); }
+.border-business { border-color: hsl(var(--business)); }
 
 /* Table refinement */
 .data-table th, .data-table td { border-color: hsl(var(--border)); }
+.data-table td.font-mono, .data-table th.text-right { white-space: nowrap; }
 
 /* Recharts tooltip */
 .recharts-default-tooltip {
-  background: #fff !important;
+  background: hsl(var(--popover)) !important;
+  color: hsl(var(--popover-foreground)) !important;
   border: 1px solid hsl(var(--border)) !important;
   border-radius: 6px !important;
   font-family: 'JetBrains Mono', monospace !important;
@@ -120,10 +133,10 @@ h1, h2, h3, h4, h5, h6, .font-display {
 
 /* Scrollbar */
 ::-webkit-scrollbar { width: 10px; height: 10px; }
-::-webkit-scrollbar-thumb { background: hsl(240 5% 80%); border-radius: 8px; }
+::-webkit-scrollbar-thumb { background: hsl(var(--muted-foreground) / 0.35); border-radius: 8px; }
 ::-webkit-scrollbar-track { background: transparent; }
 
-::selection { background: #0F52BA; color: #fff; }
+::selection { background: hsl(var(--chart-1)); color: hsl(var(--primary-foreground)); }
 
 /* Card hover */
 .hover-lift { transition: border-color 200ms ease-out, background-color 200ms ease-out, transform 200ms ease-out, box-shadow 200ms ease-out; }

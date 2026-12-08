@@ -185,7 +185,7 @@ export default function Dashboard() {
 
           <div className="flex items-center gap-2 ml-auto">
             {/* Desktop Navigation & Actions */}
-            <div className="hidden md:flex items-center gap-2">
+            <div className="hidden lg:flex items-center gap-2">
               <Select value={String(fyStart)} onValueChange={(v) => setFyStart(Number(v))}>
                 <SelectTrigger className="h-9 w-[140px] rounded-md" data-testid="fy-select">
                   <SelectValue />
@@ -238,7 +238,7 @@ export default function Dashboard() {
             </div>
 
             {/* Mobile Navigation Menu */}
-            <div className="md:hidden">
+            <div className="lg:hidden">
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button variant="outline" size="icon" className="h-9 w-9 rounded-md border-border">
@@ -305,9 +305,9 @@ export default function Dashboard() {
                     <AvatarImage src={dbUser?.profile_picture || currentUser?.photoURL || currentUser?.providerData?.[0]?.photoURL} alt={dbUser?.name || currentUser?.displayName || currentUser?.providerData?.[0]?.displayName || "User"} referrerPolicy="no-referrer" />
                     <AvatarFallback>{(dbUser?.name || currentUser?.displayName || currentUser?.providerData?.[0]?.displayName) ? (dbUser?.name || currentUser?.displayName || currentUser?.providerData?.[0]?.displayName).charAt(0).toUpperCase() : <User className="w-4 h-4"/>}</AvatarFallback>
                   </Avatar>
-                  <div className="flex flex-col items-start text-left">
+                  <div className="flex min-w-0 flex-col items-start text-left">
                     <span className="text-sm font-semibold flex items-center gap-1">
-                      {dbUser?.name || currentUser?.displayName || currentUser?.providerData?.[0]?.displayName || "User"} <ChevronDown className="w-3 h-3 text-muted-foreground" />
+                      <span className="max-w-24 sm:max-w-40 truncate">{dbUser?.name || currentUser?.displayName || currentUser?.providerData?.[0]?.displayName || "User"}</span> <ChevronDown className="w-3 h-3 shrink-0 text-muted-foreground" />
                     </span>
                     <span className="text-[11px] text-muted-foreground font-medium capitalize">
                       Plan: {dbUser?.plan || "free"}

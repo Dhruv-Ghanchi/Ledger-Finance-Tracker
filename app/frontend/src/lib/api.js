@@ -17,10 +17,21 @@ api.interceptors.request.use(async (config) => {
 
 api.interceptors.response.use(
   (r) => r,
-  (err) => {
+  async (err) => {
     if (err?.response?.status === 401) {
-      if (window.location.pathname !== "/login" && window.location.pathname !== "/register") {
-        window.location.href = "/login";
+      const request = err.config;
+      if (auth.currentUser && request && !request._authRetry) {
+        request._authRetry = true;
+        try {
+          const token = await auth.currentUser.getIdToken(true);
+          request.headers = {
+            ...request.headers,
+            Authorization: `Bearer ${token}`,
+          };
+          return api(request);
+        } catch {
+          // Keep the locally persisted Firebase session and surface the API error.
+        }
       }
     } else if (err?.response?.status === 403) {
       window.dispatchEvent(new CustomEvent("premiumRequired"));

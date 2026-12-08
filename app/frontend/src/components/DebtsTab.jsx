@@ -18,17 +18,17 @@ export default function DebtsTab({ debts = [], onAdd, onEdit, onDelete, onSettle
         </div>
       </div>
       <div className="flex items-center gap-6">
-        <div className={`font-bold text-xl ${isCollect ? "text-green-500" : "text-red-500"}`}>
+        <div className={`font-bold text-xl ${isCollect ? "text-income" : "text-destructive"}`}>
           {isCollect ? "+" : "-"}{debt.amount.toLocaleString('en-IN', { style: 'currency', currency: 'INR' })}
         </div>
         <div className="flex items-center gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
-          <Button variant="ghost" size="icon" onClick={() => onSettle(debt)} className="text-green-500 hover:text-green-600 hover:bg-green-50">
+          <Button variant="ghost" size="icon" onClick={() => onSettle(debt)} className="text-income hover:text-income/80 hover:bg-income/10">
             <CheckCircle className="w-5 h-5" />
           </Button>
           <Button variant="ghost" size="icon" onClick={() => onEdit(debt)}>
             <Edit2 className="w-4 h-4" />
           </Button>
-          <Button variant="ghost" size="icon" onClick={() => onDelete(debt.id)} className="text-red-500 hover:text-red-600 hover:bg-red-50">
+          <Button variant="ghost" size="icon" onClick={() => onDelete(debt.id)} className="text-destructive hover:text-destructive/80 hover:bg-destructive/10">
             <Trash2 className="w-4 h-4" />
           </Button>
         </div>
@@ -47,9 +47,9 @@ export default function DebtsTab({ debts = [], onAdd, onEdit, onDelete, onSettle
 
       <div className="grid md:grid-cols-2 gap-8">
         <div className="space-y-4">
-          <h3 className="text-lg font-semibold flex items-center gap-2 text-green-500">
+          <h3 className="text-lg font-semibold flex items-center gap-2 text-income">
             Money to Collect
-            <span className="text-xs bg-green-500/10 text-green-500 px-2 py-1 rounded-full">{toCollect.length}</span>
+            <span className="text-xs bg-income/10 text-income px-2 py-1 rounded-full">{toCollect.length}</span>
           </h3>
           {toCollect.length === 0 ? (
             <div className="p-8 text-center text-muted-foreground border border-dashed rounded-xl">
@@ -63,9 +63,9 @@ export default function DebtsTab({ debts = [], onAdd, onEdit, onDelete, onSettle
         </div>
 
         <div className="space-y-4">
-          <h3 className="text-lg font-semibold flex items-center gap-2 text-red-500">
+          <h3 className="text-lg font-semibold flex items-center gap-2 text-destructive">
             Money to Pay
-            <span className="text-xs bg-red-500/10 text-red-500 px-2 py-1 rounded-full">{toPay.length}</span>
+            <span className="text-xs bg-destructive/10 text-destructive px-2 py-1 rounded-full">{toPay.length}</span>
           </h3>
           {toPay.length === 0 ? (
             <div className="p-8 text-center text-muted-foreground border border-dashed rounded-xl">

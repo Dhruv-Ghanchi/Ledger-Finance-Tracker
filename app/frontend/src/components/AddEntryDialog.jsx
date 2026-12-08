@@ -97,7 +97,7 @@ export default function AddEntryDialog({ open, onOpenChange, categories, onSaved
             className={`h-11 rounded-md border text-sm font-medium transition-all ${scope === "personal" ? "bg-personal border-personal" : "bg-card border-border hover:border-foreground/40"}`}
             data-testid="scope-personal"
           >
-            <span className={scope === "personal" ? "text-white" : "text-personal"}>Personal</span>
+            <span className={scope === "personal" ? "text-primary-foreground" : "text-personal"}>Personal</span>
           </button>
           <button
             type="button"
@@ -105,7 +105,7 @@ export default function AddEntryDialog({ open, onOpenChange, categories, onSaved
             className={`h-11 rounded-md border text-sm font-medium transition-all ${scope === "business" ? "bg-business border-business" : "bg-card border-border hover:border-foreground/40"}`}
             data-testid="scope-business"
           >
-            <span className={scope === "business" ? "text-white" : "text-business"}>Business</span>
+            <span className={scope === "business" ? "text-primary-foreground" : "text-business"}>Business</span>
           </button>
         </div>
 
@@ -122,7 +122,7 @@ export default function AddEntryDialog({ open, onOpenChange, categories, onSaved
           <button
             type="button"
             onClick={() => setType("income")}
-            className={`h-10 rounded-md border text-sm font-medium ${type === "income" ? "bg-green-600 text-white border-green-600" : "bg-card border-border hover:border-foreground/40"}`}
+            className={`h-10 rounded-md border text-sm font-medium ${type === "income" ? "bg-income text-primary-foreground border-income" : "bg-card border-border hover:border-foreground/40"}`}
             data-testid="type-income"
           >
             Income
