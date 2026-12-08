@@ -53,6 +53,29 @@ class _Splash extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const Scaffold(body: Center(child: CircularProgressIndicator.adaptive()));
+    final theme = Theme.of(context);
+    return Scaffold(
+      body: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 64,
+              height: 64,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: const Color(0xFF121316),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: const Text('₹', style: TextStyle(color: Color(0xFFF4F4F5), fontSize: 34, fontWeight: FontWeight.bold)),
+            ),
+            const SizedBox(height: 16),
+            Text('Ledger', style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold)),
+            const SizedBox(height: 24),
+            const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
+          ],
+        ),
+      ),
+    );
   }
 }

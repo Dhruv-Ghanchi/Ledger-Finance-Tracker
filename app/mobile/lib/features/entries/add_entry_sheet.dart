@@ -1,14 +1,59 @@
+import 'dart:math' as math;
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import '../../core/network/api_client.dart';
 import '../../core/providers/data_providers.dart';
 import '../../core/providers/workspace_provider.dart';
+import '../../core/providers/auth_provider.dart';
+import '../../core/utils/app_fonts.dart';
+import '../../core/utils/fy.dart';
+import '../../core/utils/motion.dart';
+import '../../core/utils/premium.dart';
 import '../../core/widgets/luxury_sheet.dart';
 import '../../core/widgets/luxury_controls.dart';
 import '../../core/utils/snackbar_utils.dart';
 import '../../core/utils/formatters.dart';
+
+/// Formats raw decimal digits with live Indian lakh/crore grouping (1,00,000.50)
+/// while enforcing up to 2 decimal places.
+class _IndianAmountFormatter extends TextInputFormatter {
+  static String formatRaw(String raw) {
+    if (raw.isEmpty) return '';
+    final hasDot = raw.contains('.');
+    final parts = raw.split('.');
+    final intPart = parts[0];
+    final decPart = parts.length > 1 ? parts[1] : '';
+    final formattedInt = intPart.isEmpty
+        ? '0'
+        : NumberFormat('#,##,##0', 'en_IN').format(int.parse(intPart));
+    return hasDot ? '$formattedInt.$decPart' : formattedInt;
+  }
+
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    final cleaned = newValue.text.replaceAll(',', '');
+    if (cleaned.isEmpty) {
+      return const TextEditingValue(
+        text: '',
+        selection: TextSelection.collapsed(offset: 0),
+      );
+    }
+    if (!RegExp(r'^\d*\.?\d{0,2}$').hasMatch(cleaned)) {
+      return oldValue;
+    }
+    final formatted = formatRaw(cleaned);
+    return TextEditingValue(
+      text: formatted,
+      selection: TextSelection.collapsed(offset: formatted.length),
+    );
+  }
+}
 
 class AddEntrySheet extends ConsumerStatefulWidget {
   final Map<String, dynamic>? editingEntry;
@@ -19,27 +64,51 @@ class AddEntrySheet extends ConsumerStatefulWidget {
   ConsumerState<AddEntrySheet> createState() => _AddEntrySheetState();
 }
 
-class _AddEntrySheetState extends ConsumerState<AddEntrySheet> {
+class _AddEntrySheetState extends ConsumerState<AddEntrySheet>
+    with SingleTickerProviderStateMixin {
+  final _formKey = GlobalKey<FormState>();
   late String scope;
   late String type;
   final amountController = TextEditingController();
   final noteController = TextEditingController();
+  final _amountFocus = FocusNode();
+  final _noteFocus = FocusNode();
+
   DateTime selectedDate = DateTime.now();
   String? selectedCategory;
   bool isBusy = false;
+  bool isSuccess = false;
+  bool _noteExpanded = false;
+  int _digitTick = 0;
 
-  List<Object?> _snapshot() => [scope, type, amountController.text, noteController.text, selectedDate.toIso8601String(), selectedCategory ?? ''];
-  late final List<Object?> _initialSnapshot;
+  late final AnimationController _shakeCtrl;
+
+  List<Object?> _snapshot() => [
+    scope,
+    type,
+    amountController.text,
+    noteController.text,
+    selectedDate.toIso8601String(),
+    selectedCategory ?? '',
+  ];
+  late List<Object?> _initialSnapshot;
   bool _hasUnsavedChanges() => !listEquals(_snapshot(), _initialSnapshot);
 
   @override
   void initState() {
     super.initState();
+    _shakeCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 320),
+    );
     if (widget.editingEntry != null) {
       scope = widget.editingEntry!['scope'];
       type = widget.editingEntry!['type'];
-      amountController.text = amountInputText(widget.editingEntry!['amount']);
+      amountController.text = _IndianAmountFormatter.formatRaw(
+        amountInputText(widget.editingEntry!['amount']),
+      );
       noteController.text = widget.editingEntry!['note'] ?? '';
+      _noteExpanded = noteController.text.isNotEmpty;
       selectedDate = DateTime.parse(widget.editingEntry!['date']);
       selectedCategory = widget.editingEntry!['category'];
     } else {
@@ -50,7 +119,23 @@ class _AddEntrySheetState extends ConsumerState<AddEntrySheet> {
     _initialSnapshot = _snapshot();
   }
 
+  @override
+  void dispose() {
+    _shakeCtrl.dispose();
+    amountController.dispose();
+    noteController.dispose();
+    _amountFocus.dispose();
+    _noteFocus.dispose();
+    super.dispose();
+  }
+
+  void _triggerShake() {
+    if (AppMotion.reduced(context)) return;
+    _shakeCtrl.forward(from: 0);
+  }
+
   Future<void> _selectDate() async {
+    AppHaptics.tap(context);
     final picked = await showDatePicker(
       context: context,
       initialDate: selectedDate,
@@ -62,17 +147,21 @@ class _AddEntrySheetState extends ConsumerState<AddEntrySheet> {
     }
   }
 
-  Future<void> _save() async {
-    final amount = double.tryParse(amountController.text);
-    if (amount == null || amount <= 0) {
-      showApiErrorSnackbar(context, null, fallback: 'Enter a valid amount');
-      return;
-    }
-    if (selectedCategory == null) {
-      showApiErrorSnackbar(context, null, fallback: 'Choose a category');
+  double? _parsedAmount() =>
+      double.tryParse(amountController.text.replaceAll(',', '').trim());
+
+  Future<void> _save({bool keepOpen = false}) async {
+    final valid = _formKey.currentState?.validate() ?? false;
+    if (!valid) {
+      _triggerShake();
+      final amt = _parsedAmount();
+      if (amt == null || amt <= 0) {
+        _amountFocus.requestFocus();
+      }
       return;
     }
 
+    final amount = _parsedAmount()!;
     setState(() => isBusy = true);
     try {
       final dio = ref.read(apiClientProvider);
@@ -87,205 +176,689 @@ class _AddEntrySheetState extends ConsumerState<AddEntrySheet> {
 
       if (widget.editingEntry != null) {
         await dio.put('/entries/${widget.editingEntry!['id']}', data: payload);
-        if (mounted) showSuccessSnackbar(context, 'Entry updated');
       } else {
         await dio.post('/entries', data: payload);
-        if (mounted) showSuccessSnackbar(context, 'Entry added');
       }
-      
+
+      if (!mounted) return;
+      AppHaptics.success(context);
+      setState(() {
+        isBusy = false;
+        isSuccess = true;
+      });
+      if (!AppMotion.reduced(context)) {
+        await Future.delayed(const Duration(milliseconds: 220));
+      }
+      if (!mounted) return;
+
       bumpDataRefresh(ref);
-      
-      if (mounted) Navigator.pop(context, true);
+      showSuccessSnackbar(
+        context,
+        widget.editingEntry != null ? 'Entry updated' : 'Entry added',
+      );
+
+      if (keepOpen) {
+        setState(() {
+          isSuccess = false;
+          amountController.clear();
+          noteController.clear();
+          _noteExpanded = false;
+          _initialSnapshot = _snapshot();
+        });
+        _amountFocus.requestFocus();
+      } else {
+        Navigator.pop(context, true);
+      }
     } catch (e) {
-      if (mounted) showApiErrorSnackbar(context, e, fallback: 'Failed to save entry');
-    } finally {
-      if (mounted) setState(() => isBusy = false);
+      if (mounted) {
+        setState(() {
+          isBusy = false;
+          isSuccess = false;
+        });
+        showApiErrorSnackbar(context, e, fallback: 'Failed to save entry');
+      }
     }
+  }
+
+  void _openAllCategoriesModal(List<dynamic> filtered, Color scopeColor) {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.of(ctx).size.height * 0.6,
+        ),
+        padding: const EdgeInsets.all(24),
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'All Categories',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 16),
+            Flexible(
+              child: SingleChildScrollView(
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: filtered.map((c) {
+                    final name = c['name'].toString();
+                    final isSelected = selectedCategory == name;
+                    return ChoiceChip(
+                      label: Text(name),
+                      selected: isSelected,
+                      selectedColor: scopeColor,
+                      labelStyle: TextStyle(
+                        color: isSelected
+                            ? Colors.white
+                            : const Color(0xFF18181B),
+                        fontWeight: FontWeight.w600,
+                      ),
+                      onSelected: (_) {
+                        AppHaptics.tap(ctx);
+                        setState(() => selectedCategory = name);
+                        Navigator.pop(ctx);
+                      },
+                    );
+                  }).toList(),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final categoriesAsync = ref.watch(categoriesProvider);
-    final typeAccentColor = type == 'income' ? const Color(0xFF10B981) : const Color(0xFFEF4444);
+    final entriesAsync = ref.watch(entriesProvider(currentFYStart()));
+    final typeAccentColor = type == 'income'
+        ? const Color(0xFF059669)
+        : const Color(0xFFDC2626);
+    final scopeColor = scope == 'personal'
+        ? const Color(0xFF0F52BA)
+        : const Color(0xFFF59E0B);
+    final isFreeUser = !hasPremiumAccess(ref.watch(authProvider).dbUser);
+    final reduced = AppMotion.reduced(context);
+
+    // Recent categories order from loaded entries
+    final recentOrder = <String, int>{};
+    final loadedEntries = entriesAsync.valueOrNull ?? const <dynamic>[];
+    for (final raw in loadedEntries) {
+      final cat = (raw as Map)['category']?.toString();
+      if (cat != null && !recentOrder.containsKey(cat)) {
+        recentOrder[cat] = recentOrder.length;
+      }
+    }
+
+    final today = DateTime(
+      DateTime.now().year,
+      DateTime.now().month,
+      DateTime.now().day,
+    );
+    final yesterday = today.subtract(const Duration(days: 1));
+    final selDay = DateTime(
+      selectedDate.year,
+      selectedDate.month,
+      selectedDate.day,
+    );
 
     return LuxuryBottomSheet(
       hasUnsavedChanges: _hasUnsavedChanges,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          LuxurySheetHeader(
-            title: widget.editingEntry != null ? 'Edit Entry' : 'New Entry',
-            subtitle: widget.editingEntry != null ? 'Update this transaction.' : 'Log a new transaction.',
-          ),
-          const SizedBox(height: 24),
-
-          LuxurySegmentedToggle<String>(
-            value: scope,
-            items: [
-              LuxurySegmentItem(value: 'personal', label: 'Personal', selectedColor: const Color(0xFF121316)),
-              LuxurySegmentItem(value: 'business', label: 'Business', selectedColor: const Color(0xFFF59E0B)),
-            ],
-            onChanged: (val) => setState(() => scope = val),
-          ),
-          const SizedBox(height: 16),
-          
-          LuxurySegmentedToggle<String>(
-            value: type,
-            items: [
-              LuxurySegmentItem(value: 'expense', label: 'Expense', selectedColor: const Color(0xFFEF4444)),
-              LuxurySegmentItem(value: 'income', label: 'Income', selectedColor: const Color(0xFF10B981)),
-            ],
-            onChanged: (val) => setState(() {
-              if (val != type) selectedCategory = null;
-              type = val;
-            }),
-          ),
-          const SizedBox(height: 24),
-
-          Row(
+      accentEdgeColor: scopeColor,
+      child: AnimatedBuilder(
+        animation: _shakeCtrl,
+        builder: (context, child) {
+          final dx = reduced
+              ? 0.0
+              : math.sin(_shakeCtrl.value * math.pi * 4) *
+                    6.0 *
+                    (1 - _shakeCtrl.value);
+          return Transform.translate(offset: Offset(dx, 0), child: child);
+        },
+        child: Form(
+          key: _formKey,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(
-                flex: 1,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text('Amount', style: TextStyle(fontSize: 12, color: Color(0xFF64646A), fontWeight: FontWeight.w600)),
-                    const SizedBox(height: 8),
-                    TextField(
-                      controller: amountController,
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: typeAccentColor, fontFeatures: const [FontFeature.tabularFigures()]),
-                      decoration: InputDecoration(
-                        prefixText: '₹ ',
-                        prefixStyle: TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: typeAccentColor),
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-                        filled: true,
-                        fillColor: Colors.white,
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Color(0xFFE2E2E5))),
-                        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Color(0xFFE2E2E5))),
-                        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: typeAccentColor, width: 2)),
-                      ),
-                    ),
-                  ],
-                ),
+              LuxurySheetHeader(
+                title: widget.editingEntry != null ? 'Edit Entry' : 'New Entry',
+                subtitle: widget.editingEntry != null
+                    ? 'Update this transaction.'
+                    : 'Log a new transaction.',
               ),
-              const SizedBox(width: 16),
-              Expanded(
-                flex: 1,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text('Date', style: TextStyle(fontSize: 12, color: Color(0xFF64646A), fontWeight: FontWeight.w600)),
-                    const SizedBox(height: 8),
-                    InkWell(
-                      onTap: _selectDate,
-                      child: Container(
-                        height: 64, // Matches TextField height
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: const Color(0xFFE2E2E5)),
-                        ),
-                        child: Row(
-                          children: [
-                            const Icon(Icons.calendar_today, size: 16, color: Color(0xFF64646A)),
-                            const SizedBox(width: 8),
-                            Text(
-                              DateFormat('dd MMM yyyy').format(selectedDate),
-                              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14, fontFeatures: [FontFeature.tabularFigures()]),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
+              const SizedBox(height: 18),
 
-          const Text('Category', style: TextStyle(fontSize: 12, color: Color(0xFF64646A), fontWeight: FontWeight.w600)),
-          const SizedBox(height: 8),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: const Color(0xFFE2E2E5)),
-            ),
-            child: categoriesAsync.when(
-              data: (cats) {
-                final filtered = cats.where((c) => c['type'] == type).toList();
-                // Keep an entry's current category selectable even if it was deleted or
-                // came from import/chat, otherwise DropdownButton asserts on a missing value.
-                if (selectedCategory != null && !filtered.any((c) => c['name'] == selectedCategory)) {
-                  filtered.insert(0, {'name': selectedCategory, 'type': type});
-                }
-                return DropdownButtonHideUnderline(
-                  child: DropdownButton<String>(
-                    value: selectedCategory,
-                    hint: const Text('Select a category'),
-                    isExpanded: true,
-                    icon: const Icon(Icons.keyboard_arrow_down, color: Color(0xFF64646A)),
-                    items: filtered.map((c) {
-                      return DropdownMenuItem<String>(
-                        value: c['name'],
-                        child: Text(c['name'], style: const TextStyle(fontWeight: FontWeight.w600)),
-                      );
-                    }).toList(),
-                    onChanged: (val) {
-                      setState(() => selectedCategory = val);
+              // 1. Amount First (autofocus, ~40px JetBrains Mono, ₹ prefix, Indian grouping)
+              const Text(
+                'Amount',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: Color(0xFF64646A),
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Semantics(
+                label: 'Amount in rupees',
+                // No per-keystroke animation here: re-keying this subtree on every
+                // digit remounted the TextFormField and dropped fast typing.
+                child: Builder(
+                  builder: (context) => TextFormField(
+                    controller: amountController,
+                    focusNode: _amountFocus,
+                    autofocus: widget.editingEntry == null,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    textInputAction: TextInputAction.next,
+                    inputFormatters: [_IndianAmountFormatter()],
+                    validator: (_) {
+                      final amt = _parsedAmount();
+                      if (amt == null || amt <= 0) {
+                        return 'Enter an amount above zero';
+                      }
+                      return null;
+                    },
+                    onChanged: (_) => setState(() => _digitTick++),
+                    style: TextStyle(
+                      fontFamily: AppFonts.mono,
+                      fontSize: 38,
+                      height: 1.15,
+                      fontWeight: FontWeight.bold,
+                      color: typeAccentColor,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                    decoration: InputDecoration(
+                      prefixText: '₹ ',
+                      prefixStyle: TextStyle(
+                        fontFamily: AppFonts.mono,
+                        fontSize: 36,
+                        fontWeight: FontWeight.bold,
+                        color: typeAccentColor,
+                      ),
+                      hintText: '0',
+                      errorMaxLines: 2,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 14,
+                      ),
+                      filled: true,
+                      fillColor: Colors.white,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        borderSide: const BorderSide(color: Color(0xFFE2E2E5)),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        borderSide: const BorderSide(color: Color(0xFFE2E2E5)),
+                      ),
+                      // Neutral ink focus ring: a red ring on an empty field read as an error.
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        borderSide: const BorderSide(
+                          color: Color(0xFF18181B),
+                          width: 2,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+
+              // 2. Scope & Type sliding segmented toggles
+              LuxurySegmentedToggle<String>(
+                value: scope,
+                items: [
+                  LuxurySegmentItem(
+                    value: 'personal',
+                    label: 'Personal',
+                    selectedColor: const Color(0xFF0F52BA),
+                  ),
+                  LuxurySegmentItem(
+                    value: 'business',
+                    label: 'Business',
+                    selectedColor: const Color(0xFFB45309),
+                  ),
+                ],
+                onChanged: (val) => setState(() => scope = val),
+              ),
+              const SizedBox(height: 12),
+
+              LuxurySegmentedToggle<String>(
+                value: type,
+                items: [
+                  LuxurySegmentItem(
+                    value: 'expense',
+                    label: 'Expense',
+                    selectedColor: const Color(0xFFDC2626),
+                  ),
+                  LuxurySegmentItem(
+                    value: 'income',
+                    label: 'Income',
+                    selectedColor: const Color(0xFF059669),
+                  ),
+                ],
+                onChanged: (val) => setState(() {
+                  if (val != type) selectedCategory = null;
+                  type = val;
+                }),
+              ),
+              const SizedBox(height: 18),
+
+              // 3. Category Pills (recent first, horizontal scroll + "+ More")
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text(
+                    'Category',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: Color(0xFF64646A),
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  if (isFreeUser)
+                    const Text(
+                      'Preset only',
+                      style: TextStyle(fontSize: 11, color: Color(0xFF64646A)),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              FormField<String>(
+                validator: (_) =>
+                    selectedCategory == null ? 'Choose a category' : null,
+                builder: (fieldState) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      categoriesAsync.when(
+                        data: (cats) {
+                          final filtered =
+                              cats
+                                  .where(
+                                    (c) =>
+                                        c['type'] == type &&
+                                        (!isFreeUser || c['is_preset'] == true),
+                                  )
+                                  .toList()
+                                ..sort((a, b) {
+                                  final ra = recentOrder[a['name']] ?? 9999;
+                                  final rb = recentOrder[b['name']] ?? 9999;
+                                  if (ra != rb) return ra.compareTo(rb);
+                                  return (a['name'] as String).compareTo(
+                                    b['name'] as String,
+                                  );
+                                });
+
+                          if (selectedCategory != null &&
+                              !filtered.any(
+                                (c) => c['name'] == selectedCategory,
+                              )) {
+                            filtered.insert(0, {
+                              'name': selectedCategory,
+                              'type': type,
+                            });
+                          }
+
+                          final displayCats = filtered.length <= 8
+                              ? filtered
+                              : filtered.take(8).toList();
+
+                          return SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              children: [
+                                ...List.generate(displayCats.length, (i) {
+                                  final name = displayCats[i]['name']
+                                      .toString();
+                                  final isSelected = selectedCategory == name;
+                                  return Padding(
+                                    padding: const EdgeInsets.only(right: 8),
+                                    child: AnimatedScale(
+                                      scale: isSelected ? 1.04 : 1.0,
+                                      duration: reduced
+                                          ? Duration.zero
+                                          : AppMotion.fast,
+                                      curve: reduced
+                                          ? Curves.linear
+                                          : AppMotion.pop,
+                                      child: Semantics(
+                                        button: true,
+                                        selected: isSelected,
+                                        child: InkWell(
+                                          onTap: () {
+                                            AppHaptics.tap(context);
+                                            setState(
+                                              () => selectedCategory = name,
+                                            );
+                                            fieldState.didChange(name);
+                                          },
+                                          borderRadius: BorderRadius.circular(
+                                            999,
+                                          ),
+                                          child: Container(
+                                            constraints: const BoxConstraints(
+                                              minHeight: 44,
+                                            ),
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 16,
+                                              vertical: 10,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: isSelected
+                                                  ? scopeColor
+                                                  : Colors.white,
+                                              borderRadius:
+                                                  BorderRadius.circular(999),
+                                              border: Border.all(
+                                                color: isSelected
+                                                    ? scopeColor
+                                                    : fieldState.hasError
+                                                    ? Theme.of(
+                                                        context,
+                                                      ).colorScheme.error
+                                                    : const Color(0xFFE2E2E5),
+                                              ),
+                                            ),
+                                            alignment: Alignment.center,
+                                            child: Text(
+                                              name,
+                                              style: TextStyle(
+                                                fontSize: 13,
+                                                fontWeight: FontWeight.w600,
+                                                color: isSelected
+                                                    ? Colors.white
+                                                    : const Color(0xFF18181B),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                }),
+                                if (filtered.length > 8)
+                                  InkWell(
+                                    onTap: () {
+                                      AppHaptics.tap(context);
+                                      _openAllCategoriesModal(
+                                        filtered,
+                                        scopeColor,
+                                      );
+                                    },
+                                    borderRadius: BorderRadius.circular(999),
+                                    child: Container(
+                                      constraints: const BoxConstraints(
+                                        minHeight: 44,
+                                      ),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 14,
+                                        vertical: 10,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFF4F4F5),
+                                        borderRadius: BorderRadius.circular(
+                                          999,
+                                        ),
+                                        border: Border.all(
+                                          color: const Color(0xFFE2E2E5),
+                                        ),
+                                      ),
+                                      alignment: Alignment.center,
+                                      child: const Text(
+                                        '+ More',
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w600,
+                                          color: Color(0xFF64646A),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          );
+                        },
+                        loading: () => const Padding(
+                          padding: EdgeInsets.all(12),
+                          child: Text('Loading categories...'),
+                        ),
+                        error: (_, _) => const Padding(
+                          padding: EdgeInsets.all(12),
+                          child: Text('Error loading categories'),
+                        ),
+                      ),
+                      if (fieldState.hasError)
+                        Padding(
+                          padding: const EdgeInsets.only(left: 12, top: 6),
+                          child: Text(
+                            fieldState.errorText!,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: Theme.of(context).colorScheme.error,
+                            ),
+                          ),
+                        ),
+                    ],
+                  );
+                },
+              ),
+              const SizedBox(height: 16),
+
+              // 4. Date Quick Chips
+              const Text(
+                'Date',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: Color(0xFF64646A),
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  _DateChip(
+                    label: 'Today',
+                    selected: selDay == today,
+                    onTap: () {
+                      AppHaptics.tap(context);
+                      setState(() => selectedDate = DateTime.now());
                     },
                   ),
-                );
-              },
-              loading: () => const Padding(padding: EdgeInsets.all(12), child: Text('Loading categories...')),
-              error: (_, _) => const Padding(padding: EdgeInsets.all(12), child: Text('Error loading categories')),
-            ),
-          ),
-          const SizedBox(height: 16),
-
-          const Text('Note (Optional)', style: TextStyle(fontSize: 12, color: Color(0xFF64646A), fontWeight: FontWeight.w600)),
-          const SizedBox(height: 8),
-          TextField(
-            controller: noteController,
-            decoration: InputDecoration(
-              hintText: 'Add a note...',
-              filled: true,
-              fillColor: Colors.white,
-              contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Color(0xFFE2E2E5))),
-              enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Color(0xFFE2E2E5))),
-            ),
-          ),
-          const SizedBox(height: 32),
-
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton(
-                  onPressed: () => Navigator.pop(context),
-                  style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                    side: const BorderSide(color: Color(0xFFE2E2E5)),
+                  _DateChip(
+                    label: 'Yesterday',
+                    selected: selDay == yesterday,
+                    onTap: () {
+                      AppHaptics.tap(context);
+                      setState(
+                        () => selectedDate = DateTime.now().subtract(
+                          const Duration(days: 1),
+                        ),
+                      );
+                    },
                   ),
-                  child: const Text('Cancel', style: TextStyle(color: Color(0xFF18181B), fontWeight: FontWeight.bold)),
-                ),
+                  _DateChip(
+                    label: (selDay != today && selDay != yesterday)
+                        ? DateFormat('dd MMM yyyy').format(selectedDate)
+                        : 'Pick…',
+                    selected: selDay != today && selDay != yesterday,
+                    icon: Icons.calendar_today,
+                    onTap: _selectDate,
+                  ),
+                ],
               ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: LuxuryPrimaryButton(
-                  onPressed: _save,
-                  isBusy: isBusy,
-                  text: widget.editingEntry != null ? 'Update Entry' : 'Add Entry',
+              const SizedBox(height: 14),
+
+              // 5. Collapsed Note behind "Add note"
+              if (!_noteExpanded)
+                TextButton.icon(
+                  onPressed: () {
+                    AppHaptics.tap(context);
+                    setState(() => _noteExpanded = true);
+                    WidgetsBinding.instance.addPostFrameCallback(
+                      (_) => _noteFocus.requestFocus(),
+                    );
+                  },
+                  icon: const Icon(Icons.add, size: 18),
+                  label: const Text('Add note'),
+                  style: TextButton.styleFrom(
+                    foregroundColor: const Color(0xFF64646A),
+                    minimumSize: const Size(48, 44),
+                  ),
+                )
+              else ...[
+                const Text(
+                  'Note (Optional)',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: Color(0xFF64646A),
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: noteController,
+                  focusNode: _noteFocus,
+                  textInputAction: TextInputAction.done,
+                  onSubmitted: (_) {
+                    if (!isBusy) _save();
+                  },
+                  decoration: InputDecoration(
+                    hintText: 'Add a note...',
+                    filled: true,
+                    fillColor: Colors.white,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 12,
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: const BorderSide(color: Color(0xFFE2E2E5)),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: const BorderSide(color: Color(0xFFE2E2E5)),
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 24),
+
+              // 6. Actions
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.maybePop(context),
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 16),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        side: const BorderSide(color: Color(0xFFE2E2E5)),
+                      ),
+                      child: const Text(
+                        'Cancel',
+                        style: TextStyle(
+                          color: Color(0xFF18181B),
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    flex: 2,
+                    child: LuxuryPrimaryButton(
+                      onPressed: () => _save(),
+                      isBusy: isBusy,
+                      isSuccess: isSuccess,
+                      text: widget.editingEntry != null
+                          ? 'Update Entry'
+                          : 'Add Entry',
+                    ),
+                  ),
+                ],
               ),
+              if (widget.editingEntry == null) ...[
+                const SizedBox(height: 8),
+                Center(
+                  child: TextButton(
+                    onPressed: isBusy ? null : () => _save(keepOpen: true),
+                    child: const Text('Save and add another'),
+                  ),
+                ),
+              ],
             ],
           ),
-        ],
+        ),
+      ),
+    );
+  }
+}
+
+class _DateChip extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final IconData? icon;
+  final VoidCallback onTap;
+
+  const _DateChip({
+    required this.label,
+    required this.selected,
+    this.icon,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(999),
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 40),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        decoration: BoxDecoration(
+          color: selected ? const Color(0xFF121316) : Colors.white,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: selected ? const Color(0xFF121316) : const Color(0xFFE2E2E5),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (icon != null) ...[
+              Icon(
+                icon,
+                size: 14,
+                color: selected ? Colors.white : const Color(0xFF64646A),
+              ),
+              const SizedBox(width: 6),
+            ],
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: selected ? Colors.white : const Color(0xFF18181B),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

@@ -1,22 +1,45 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
+import '../../core/config/app_config.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../../core/providers/auth_provider.dart';
+import '../../core/utils/snackbar_utils.dart';
 
 /// Sign-up checks done before calling Firebase (mirrors web Register.jsx).
 /// Returns an error message, or null when the form is valid.
 String? validateSignUp({
   required String firstName,
+  String phone = '',
   required String password,
   required String confirmPassword,
   required bool agreedToTerms,
 }) {
   if (firstName.trim().isEmpty) return 'Enter your first name.';
+  if (phone.trim().isNotEmpty && !_phonePattern.hasMatch(phone.trim())) {
+    return 'Enter a valid phone number, or leave it blank.';
+  }
   if (password != confirmPassword) return 'Passwords do not match.';
   if (!agreedToTerms) {
     return 'You must agree to the Terms and Privacy Policy to register.';
   }
   return null;
+}
+
+/// Digits with optional +, spaces, dashes, dots and brackets (7-25 chars).
+final _phonePattern = RegExp(r'^\+?[0-9 ()\-.]{7,25}$');
+
+/// Opens a page of the web app (Terms, Privacy) in the browser.
+Future<void> openWebPage(BuildContext context, String path) async {
+  final ok = await launchUrl(
+    Uri.parse('${AppConfig.webUrl}$path'),
+    mode: LaunchMode.externalApplication,
+  );
+  if (!ok && context.mounted) {
+    showErrorSnackbar(context, 'Could not open ${AppConfig.webUrl}$path');
+  }
 }
 
 /// Plain-language text for Firebase sign-in failures (raw messages leak internals).
@@ -58,9 +81,16 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   final _firstNameController = TextEditingController();
   final _lastNameController = TextEditingController();
   final _promoCodeController = TextEditingController();
+  final _phoneController = TextEditingController();
+  late final TapGestureRecognizer _termsTap = TapGestureRecognizer()
+    ..onTap = () => openWebPage(context, '/terms');
+  late final TapGestureRecognizer _privacyTap = TapGestureRecognizer()
+    ..onTap = () => openWebPage(context, '/privacy');
   bool _agreedToTerms = false;
   bool _isLoading = false;
   bool _isLogin = true;
+  bool _obscurePassword = true;
+  final _formKey = GlobalKey<FormState>();
 
   void _showPromoStatus(String? status) {
     final message = switch (status) {
@@ -69,9 +99,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       'already_used' => "You've already redeemed a promo code.",
       _ => 'Your account is ready, but the promo code was not valid.',
     };
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
+    showInfoSnackbar(context, message);
   }
 
   String get _fullName =>
@@ -79,17 +107,17 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           .trim();
 
   Future<void> _handleAuth() async {
+    if (!(_formKey.currentState?.validate() ?? true)) return;
     if (!_isLogin) {
       final error = validateSignUp(
         firstName: _firstNameController.text,
+        phone: _phoneController.text,
         password: _passwordController.text,
         confirmPassword: _confirmPasswordController.text,
         agreedToTerms: _agreedToTerms,
       );
       if (error != null) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(error)));
+        showErrorSnackbar(context, error);
         return;
       }
     }
@@ -119,16 +147,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
               user: credential.user,
               promoCode: promo.isEmpty ? null : promo,
               name: fullName,
+              phone: _phoneController.text.trim(),
             );
         if (synced == null) {
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text(
-                  'Account created, but Ledger could not finish setup. Check your connection and try again.',
-                ),
-              ),
-            );
+            showErrorSnackbar(context, 'Account created, but Ledger could not finish setup. Check your connection and try again.');
           }
         } else if (promo.isNotEmpty) {
           _showPromoStatus(synced['promo_status'] as String?);
@@ -137,22 +160,50 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       // GoRouter redirect handles navigation to /dashboard automatically
     } on FirebaseAuthException catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(authErrorMessage(e))));
+        showErrorSnackbar(context, authErrorMessage(e));
       }
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Something went wrong. Please try again.'),
-          ),
-        );
+        showErrorSnackbar(context, 'Something went wrong. Please try again.');
       }
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
   }
+
+  Future<void> _handleForgotPassword() async {
+    final email = _emailController.text.trim();
+    if (_emailError(email) != null) {
+      showErrorSnackbar(context, 'Enter your email above, then tap "Forgot password?".');
+      return;
+    }
+    try {
+      await FirebaseAuth.instance.sendPasswordResetEmail(email: email);
+    } on FirebaseAuthException catch (e) {
+      // Do not reveal whether an account exists for this email.
+      if (e.code != 'user-not-found' && mounted) {
+        showErrorSnackbar(context, authErrorMessage(e));
+        return;
+      }
+    } catch (_) {
+      if (mounted) showErrorSnackbar(context, 'Could not send the reset email. Please try again.');
+      return;
+    }
+    if (mounted) showInfoSnackbar(context, 'If an account exists for $email, a reset link is on its way.');
+  }
+
+  static String? _emailError(String? v) {
+    final t = (v ?? '').trim();
+    if (t.isEmpty) return 'Enter your email.';
+    if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(t)) return 'Enter a valid email address.';
+    return null;
+  }
+
+  Widget _visibilityToggle() => IconButton(
+        tooltip: _obscurePassword ? 'Show password' : 'Hide password',
+        icon: Icon(_obscurePassword ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 20),
+        onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
+      );
 
   Future<void> _handleGoogleAuth() async {
     setState(() => _isLoading = true);
@@ -172,13 +223,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
             );
         if (synced == null) {
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text(
-                  'Account created, but Ledger could not finish setup. Check your connection and try again.',
-                ),
-              ),
-            );
+            showErrorSnackbar(context, 'Account created, but Ledger could not finish setup. Check your connection and try again.');
           }
         } else if (promo.isNotEmpty) {
           _showPromoStatus(synced['promo_status'] as String?);
@@ -186,17 +231,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       }
     } on FirebaseAuthException catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(authErrorMessage(e))));
+        showErrorSnackbar(context, authErrorMessage(e));
       }
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Google sign-in failed. Please try again.'),
-          ),
-        );
+        showErrorSnackbar(context, 'Google sign-in failed. Please try again.');
       }
     } finally {
       if (mounted) setState(() => _isLoading = false);
@@ -211,6 +250,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     _firstNameController.dispose();
     _lastNameController.dispose();
     _promoCodeController.dispose();
+    _phoneController.dispose();
+    _termsTap.dispose();
+    _privacyTap.dispose();
     super.dispose();
   }
 
@@ -220,6 +262,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     TextEditingController controller, {
     bool obscure = false,
     Key? key,
+    TextInputType? keyboardType,
+    List<TextInputFormatter>? inputFormatters,
+    Iterable<String>? autofillHints,
+    TextInputAction textInputAction = TextInputAction.next,
+    Widget? suffixIcon,
+    String? Function(String?)? validator,
   }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -237,10 +285,15 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           key: key,
           controller: controller,
           obscureText: obscure,
-          textCapitalization: obscure
+          keyboardType: keyboardType,
+          inputFormatters: inputFormatters,
+          textCapitalization: obscure || keyboardType != null
               ? TextCapitalization.none
               : TextCapitalization.words,
-          decoration: const InputDecoration(),
+          autofillHints: autofillHints,
+          textInputAction: textInputAction,
+          validator: validator,
+          decoration: InputDecoration(suffixIcon: suffixIcon),
         ),
       ],
     );
@@ -310,7 +363,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   Card(
                     child: Padding(
                       padding: const EdgeInsets.all(32.0),
-                      child: Column(
+                      child: Form(
+                        key: _formKey,
+                        child: AutofillGroup(
+                        child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           Text(
@@ -339,6 +395,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                     'FIRST NAME',
                                     _firstNameController,
                                     key: const Key('signup-first-name'),
+                                    autofillHints: const [AutofillHints.givenName],
                                   ),
                                 ),
                                 const SizedBox(width: 12),
@@ -348,6 +405,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                     'LAST NAME',
                                     _lastNameController,
                                     key: const Key('signup-last-name'),
+                                    autofillHints: const [AutofillHints.familyName],
                                   ),
                                 ),
                               ],
@@ -366,11 +424,29 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           TextFormField(
                             controller: _emailController,
                             keyboardType: TextInputType.emailAddress,
+                            autofillHints: const [AutofillHints.email],
+                            textInputAction: TextInputAction.next,
+                            validator: _emailError,
                             decoration: const InputDecoration(),
                           ),
                           const SizedBox(height: 24),
 
                           if (!_isLogin) ...[
+                            _field(
+                              theme,
+                              'PHONE (Optional)',
+                              _phoneController,
+                              key: const Key('signup-phone'),
+                              keyboardType: TextInputType.phone,
+                              autofillHints: const [AutofillHints.telephoneNumber],
+                              inputFormatters: [
+                                FilteringTextInputFormatter.allow(
+                                  RegExp(r'[0-9+ ()\-.]'),
+                                ),
+                                LengthLimitingTextInputFormatter(25),
+                              ],
+                            ),
+                            const SizedBox(height: 24),
                             Text(
                               'PROMO CODE (Optional)',
                               style: theme.textTheme.labelSmall?.copyWith(
@@ -399,17 +475,38 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           const SizedBox(height: 8),
                           TextFormField(
                             controller: _passwordController,
-                            obscureText: true,
-                            decoration: const InputDecoration(),
+                            obscureText: _obscurePassword,
+                            autofillHints: [_isLogin ? AutofillHints.password : AutofillHints.newPassword],
+                            textInputAction: _isLogin ? TextInputAction.done : TextInputAction.next,
+                            onFieldSubmitted: (_) {
+                              if (_isLogin && !_isLoading) _handleAuth();
+                            },
+                            validator: (v) {
+                              if ((v ?? '').isEmpty) return 'Enter your password.';
+                              if (!_isLogin && v!.length < 6) return 'Use at least 6 characters.';
+                              return null;
+                            },
+                            decoration: InputDecoration(suffixIcon: _visibilityToggle()),
                           ),
+                          if (_isLogin)
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: TextButton(
+                                onPressed: _isLoading ? null : _handleForgotPassword,
+                                child: const Text('Forgot password?'),
+                              ),
+                            ),
                           if (!_isLogin) ...[
                             const SizedBox(height: 24),
                             _field(
                               theme,
                               'CONFIRM PASSWORD',
                               _confirmPasswordController,
-                              obscure: true,
+                              obscure: _obscurePassword,
                               key: const Key('signup-confirm-password'),
+                              autofillHints: const [AutofillHints.newPassword],
+                              textInputAction: TextInputAction.done,
+                              suffixIcon: _visibilityToggle(),
                             ),
                             const SizedBox(height: 16),
                             InkWell(
@@ -429,12 +526,36 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                   Expanded(
                                     child: Padding(
                                       padding: const EdgeInsets.only(top: 12),
-                                      child: Text(
-                                        'I have read and agree to the Terms and Privacy Policy.',
-                                        style: theme.textTheme.bodySmall
-                                            ?.copyWith(
-                                              color: Colors.grey.shade700,
+                                      child: Text.rich(
+                                        TextSpan(
+                                          style: theme.textTheme.bodySmall
+                                              ?.copyWith(
+                                                color: Colors.grey.shade700,
+                                              ),
+                                          children: [
+                                            const TextSpan(
+                                              text: 'I have read and agree to the ',
                                             ),
+                                            TextSpan(
+                                              text: 'Terms',
+                                              recognizer: _termsTap,
+                                              style: const TextStyle(
+                                                decoration: TextDecoration.underline,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                            const TextSpan(text: ' and '),
+                                            TextSpan(
+                                              text: 'Privacy Policy',
+                                              recognizer: _privacyTap,
+                                              style: const TextStyle(
+                                                decoration: TextDecoration.underline,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                            const TextSpan(text: '.'),
+                                          ],
+                                        ),
                                       ),
                                     ),
                                   ),
@@ -544,7 +665,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                             ),
                           ),
                         ],
-                      ),
+                      ))),
                     ),
                   ),
                 ],

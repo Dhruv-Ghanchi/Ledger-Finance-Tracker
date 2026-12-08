@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/network/api_client.dart';
 import '../../core/providers/workspace_provider.dart';
 import '../../core/utils/app_fonts.dart';
+import '../../core/utils/motion.dart';
 
 class AiChatSheet extends ConsumerStatefulWidget {
   const AiChatSheet({super.key});
@@ -145,7 +146,13 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
     final theme = Theme.of(context);
     final workspace = ref.watch(workspaceProvider);
 
+    final media = MediaQuery.of(context);
+    // Bounded height: the sheet is scroll-controlled, so without this the
+    // Expanded message list would grow into the status bar.
+    final sheetHeight = (media.size.height - media.padding.top) * 0.9;
+
     return Container(
+      height: sheetHeight,
       decoration: BoxDecoration(
         color: theme.colorScheme.surface,
         borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
@@ -183,6 +190,7 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
                   ],
                 ),
                 IconButton(
+                  tooltip: 'Close',
                   icon: const Icon(Icons.close),
                   onPressed: () => Navigator.pop(context),
                 ),
@@ -215,18 +223,21 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
                       child: CircularProgressIndicator(strokeWidth: 2),
                     ),
                     const SizedBox(width: 8),
-                    Text('Thinking...', style: theme.textTheme.bodySmall?.copyWith(color: Colors.grey)),
+                    Text('Thinking...', style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
                   ],
                 ),
               ),
             ),
 
-          // Input
+          // Input (glass composer)
           Container(
-            padding: EdgeInsets.only(left: 16, right: 16, top: 12, bottom: 12 + MediaQuery.of(context).viewInsets.bottom),
+            padding: EdgeInsets.only(left: 16, right: 16, top: 12, bottom: 12 + (media.viewInsets.bottom > 0 ? media.viewInsets.bottom : media.padding.bottom)),
             decoration: BoxDecoration(
-              border: Border(top: BorderSide(color: theme.dividerColor)),
-              color: theme.cardColor,
+              border: Border(
+                top: BorderSide(color: Colors.white.withValues(alpha: 0.6)),
+              ),
+              color: theme.cardColor.withValues(alpha: 0.78),
+              boxShadow: AppDepth.e1,
             ),
             child: Row(
               children: [
@@ -247,6 +258,7 @@ class _AiChatSheetState extends ConsumerState<AiChatSheet> {
                 CircleAvatar(
                   backgroundColor: theme.colorScheme.primary,
                   child: IconButton(
+                    tooltip: 'Send',
                     icon: const Icon(Icons.send, color: Colors.white, size: 18),
                     onPressed: () => _submitMessage(_controller.text),
                   ),

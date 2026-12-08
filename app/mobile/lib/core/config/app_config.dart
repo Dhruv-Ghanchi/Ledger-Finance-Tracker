@@ -21,6 +21,13 @@ class AppConfig {
     return 'http://10.0.2.2:8000/api';
   }
 
+  /// Public web app, used for the Terms and Privacy pages (single source of
+  /// truth for legal text). Override with --dart-define=WEB_URL=...
+  static const String webUrl = String.fromEnvironment(
+    'WEB_URL',
+    defaultValue: 'https://ledger-dhruv-ghanchi.vercel.app',
+  );
+
   static const String razorpayKeyId = String.fromEnvironment(
     'RAZORPAY_KEY_ID',
     defaultValue: 'rzp_test_TMCLkHZWo6QOvj',

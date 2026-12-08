@@ -101,6 +101,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
     User? user,
     String? promoCode,
     String? name,
+    String? phone,
   }) async {
     final activeUser = user ?? state.firebaseUser ?? FirebaseAuth.instance.currentUser;
     if (activeUser == null) return null;
@@ -123,9 +124,11 @@ class AuthNotifier extends StateNotifier<AuthState> {
       if (photo.isNotEmpty) {
         payload['profile_picture'] = photo;
       }
-      final phone = activeUser.phoneNumber ?? providerData?.phoneNumber ?? '';
-      if (phone.isNotEmpty) {
-        payload['phone'] = phone;
+      final resolvedPhone = (phone != null && phone.trim().isNotEmpty)
+          ? phone.trim()
+          : activeUser.phoneNumber ?? providerData?.phoneNumber ?? '';
+      if (resolvedPhone.isNotEmpty) {
+        payload['phone'] = resolvedPhone;
       }
       payload['provider'] = providerData?.providerId ?? 'email';
 

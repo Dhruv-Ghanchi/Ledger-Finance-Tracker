@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
-import '../../../core/utils/formatters.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import '../../../core/utils/formatters.dart';
+import '../../../core/utils/motion.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/utils/snackbar_utils.dart';
 import '../../../core/providers/data_providers.dart';
+import '../../../core/providers/workspace_provider.dart';
 import '../../../core/widgets/state_views.dart';
 import '../../entries/add_entry_sheet.dart';
 
@@ -20,22 +22,81 @@ class DailyEntriesTab extends ConsumerStatefulWidget {
 }
 
 class _DailyEntriesTabState extends ConsumerState<DailyEntriesTab> {
-  // Ids are UUID strings (Postgres); an `int` parameter made every delete throw
-  // after the row had already been swiped away, so nothing reached the server.
-  Future<void> _deleteEntry(Object id) async {
+  final Set<String> _pendingDeleteIds = {};
+
+  // Resolve dio and the provider container up front: the undo timeout can fire
+  // after this tab is disposed (user switched tabs), when `ref` is unusable.
+  Future<void> _commitDelete(Object id) async {
+    final dio = ref.read(apiClientProvider);
+    final container = ProviderScope.containerOf(context, listen: false);
     try {
-      final dio = ref.read(apiClientProvider);
       await dio.delete('/entries/$id');
-      if (mounted) showSuccessSnackbar(context, 'Transaction deleted');
     } catch (e) {
       if (mounted) showApiErrorSnackbar(context, e, fallback: 'Failed to delete');
     } finally {
-      // Reload either way: on failure this brings the swiped row back.
-      bumpDataRefresh(ref);
+      if (mounted) {
+        setState(() => _pendingDeleteIds.remove(id.toString()));
+      }
+      container.read(dataVersionProvider.notifier).bump();
     }
   }
 
-  void _editEntry(Map<String, dynamic> entry) {
+  VoidCallback _deferredDelete(Object id) {
+    final dio = ref.read(apiClientProvider);
+    final container = ProviderScope.containerOf(context, listen: false);
+    return () async {
+      try {
+        await dio.delete('/entries/$id');
+      } catch (e) {
+        if (mounted) showApiErrorSnackbar(context, e, fallback: 'Failed to delete');
+      } finally {
+        if (mounted) setState(() => _pendingDeleteIds.remove(id.toString()));
+        container.read(dataVersionProvider.notifier).bump();
+      }
+    };
+  }
+
+  void _swipeDelete(Map<String, dynamic> entry) {
+    final idStr = entry['id'].toString();
+    setState(() => _pendingDeleteIds.add(idStr));
+    showUndoSnackbar(
+      context,
+      'Deleted ${entry['category'] ?? 'entry'}',
+      onUndo: () {
+        if (mounted) {
+          setState(() => _pendingDeleteIds.remove(idStr));
+          AppHaptics.tap(context);
+        }
+      },
+      onTimeout: _deferredDelete(entry['id']),
+    );
+  }
+
+  Future<void> _confirmAndDeleteButton(Map<String, dynamic> e) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete this transaction?'),
+        content: Text('${e['category']} · ${formatINR(e['amount'] as num?)}'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: TextButton.styleFrom(foregroundColor: Colors.red),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true && mounted) {
+      await _commitDelete(e['id']);
+      if (mounted) showSuccessSnackbar(context, 'Transaction deleted');
+    }
+  }
+
+  void _editEntry(Map<String, dynamic> entry) => _openAddSheet(entry);
+
+  void _openAddSheet(Map<String, dynamic>? entry) {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -44,16 +105,29 @@ class _DailyEntriesTabState extends ConsumerState<DailyEntriesTab> {
     );
   }
 
+  Future<void> _refresh() async {
+    AppHaptics.tap(context);
+    bumpDataRefresh(ref);
+    ref.invalidate(entriesProvider);
+    await ref.read(entriesProvider(widget.fyStart).future);
+  }
+
   @override
   Widget build(BuildContext context) {
     final entriesAsync = ref.watch(entriesProvider(widget.fyStart));
+    final workspace = ref.watch(workspaceProvider);
+    final accentColor = workspace == WorkspaceScope.personal
+        ? const Color(0xFF0F52BA)
+        : const Color(0xFFF59E0B);
     final theme = Theme.of(context);
-    final numberFormat = const InrFormat();
+    const numberFormat = InrFormat();
 
     return entriesAsync.when(
       data: (allEntries) {
-        // Apply Filters
-        var entries = allEntries;
+        // Apply Filters + hide pending-undo deletes
+        var entries = allEntries
+            .where((e) => !_pendingDeleteIds.contains(e['id'].toString()))
+            .toList();
         if (widget.typeFilter != 'all') {
           entries = entries.where((e) => e['type'] == widget.typeFilter).toList();
         }
@@ -67,14 +141,29 @@ class _DailyEntriesTabState extends ConsumerState<DailyEntriesTab> {
         }
 
         if (entries.isEmpty) {
-          return const Padding(
-            padding: EdgeInsets.all(32.0),
-            child: Center(child: Text('No transactions match the selected filters.')),
+          final filtered = allEntries.isNotEmpty && _pendingDeleteIds.length < allEntries.length;
+          return RefreshableStateView(
+            onRefresh: _refresh,
+            child: EmptyView(
+              illustration: filtered ? EmptyIllustrationType.search : EmptyIllustrationType.entries,
+              accentColor: accentColor,
+              title: query.isNotEmpty
+                  ? "Nothing matches '${widget.searchQuery.trim()}'."
+                  : filtered
+                      ? 'Nothing matches the selected filters.'
+                      : 'A clean slate. Log your first expense.',
+              subtitle: filtered ? 'Try a different search or filter.' : 'Tap Add entry to get started.',
+              action: filtered
+                  ? null
+                  : OutlinedButton.icon(
+                      onPressed: () => _openAddSheet(null),
+                      icon: const Icon(Icons.add, size: 18),
+                      label: const Text('Add entry'),
+                    ),
+            ),
           );
         }
 
-        // Group entries chronologically. Older months get their own heading so a
-        // November entry is never filed under "Earlier this month".
         final now = DateTime.now();
         final today = DateTime(now.year, now.month, now.day);
         final yesterday = today.subtract(const Duration(days: 1));
@@ -110,22 +199,31 @@ class _DailyEntriesTabState extends ConsumerState<DailyEntriesTab> {
         });
 
         return RefreshIndicator(
-            onRefresh: () async { bumpDataRefresh(ref); ref.invalidate(entriesProvider); await ref.read(entriesProvider(widget.fyStart).future); },
-            child: ListView.builder(
+          onRefresh: _refresh,
+          child: ListView.builder(
             physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.only(bottom: 120, top: 16),
-          itemCount: rows.length,
-          itemBuilder: (context, index) {
-            final row = rows[index];
-            if (row.heading != null) {
-              return _buildGroupHeader(row.heading!, theme);
-            }
-            if (row.entry == null) return const SizedBox(height: 8);
-            return _buildEntryItem(row.entry!, theme, numberFormat);
-          },
-        ));
+            padding: const EdgeInsets.only(bottom: 120, top: 16),
+            itemCount: rows.length,
+            itemBuilder: (context, index) {
+              final row = rows[index];
+              if (row.heading != null) {
+                return _buildGroupHeader(row.heading!, theme);
+              }
+              if (row.entry == null) return const SizedBox(height: 8);
+              return _SwipeableEntryRow(
+                key: ValueKey('row_${row.entry!['id']}'),
+                entry: row.entry!,
+                theme: theme,
+                numberFormat: numberFormat,
+                onEdit: () => _editEntry(row.entry!),
+                onSwipeDelete: () => _swipeDelete(row.entry!),
+                onTapDelete: () => _confirmAndDeleteButton(row.entry!),
+              );
+            },
+          ),
+        );
       },
-      loading: () => const LoadingView(),
+      loading: () => const LoadingView(variant: SkeletonVariant.list),
       error: (err, stack) => ErrorView(
         message: apiErrorMessage(err),
         onRetry: () => ref.invalidate(entriesProvider),
@@ -142,53 +240,86 @@ class _DailyEntriesTabState extends ConsumerState<DailyEntriesTab> {
       ),
     );
   }
+}
 
-  Widget _buildEntryItem(Map<String, dynamic> e, ThemeData theme, InrFormat numberFormat) {
+class _SwipeableEntryRow extends StatefulWidget {
+  final Map<String, dynamic> entry;
+  final ThemeData theme;
+  final InrFormat numberFormat;
+  final VoidCallback onEdit;
+  final VoidCallback onSwipeDelete;
+  final VoidCallback onTapDelete;
+
+  const _SwipeableEntryRow({
+    super.key,
+    required this.entry,
+    required this.theme,
+    required this.numberFormat,
+    required this.onEdit,
+    required this.onSwipeDelete,
+    required this.onTapDelete,
+  });
+
+  @override
+  State<_SwipeableEntryRow> createState() => _SwipeableEntryRowState();
+}
+
+class _SwipeableEntryRowState extends State<_SwipeableEntryRow> {
+  double _dragProgress = 0.0;
+  bool _firedHaptic = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final e = widget.entry;
     final isIncome = e['type'] == 'income';
     final isPersonal = e['scope'] == 'personal';
+    final iconScale = 0.8 + (_dragProgress.clamp(0.0, 1.0) * 0.5);
 
     return Dismissible(
       key: Key(e['id'].toString()),
       background: Container(
-        color: Colors.blue,
+        color: const Color(0xFF0F52BA),
         alignment: Alignment.centerLeft,
         padding: const EdgeInsets.only(left: 20),
         child: const Icon(Icons.edit, color: Colors.white),
       ),
       secondaryBackground: Container(
-        color: Colors.red,
+        color: const Color(0xFFDC2626),
         alignment: Alignment.centerRight,
         padding: const EdgeInsets.only(right: 20),
-        child: const Icon(Icons.delete, color: Colors.white),
+        child: Transform.scale(
+          scale: iconScale,
+          child: const Icon(Icons.delete, color: Colors.white),
+        ),
       ),
+      onUpdate: (details) {
+        if (details.direction == DismissDirection.endToStart) {
+          if (details.reached && !_firedHaptic) {
+            _firedHaptic = true;
+            AppHaptics.destructive(context);
+          } else if (!details.reached) {
+            _firedHaptic = false;
+          }
+          if ((details.progress - _dragProgress).abs() > 0.02) {
+            setState(() => _dragProgress = details.progress);
+          }
+        }
+      },
       confirmDismiss: (direction) async {
         if (direction == DismissDirection.startToEnd) {
-          _editEntry(e);
-          return false; // Don't dismiss, just trigger edit
+          AppHaptics.tap(context);
+          widget.onEdit();
+          return false;
         }
-        return await showDialog(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            title: const Text('Delete this transaction?'),
-            content: Text('${e['category']} · ${formatINR(e['amount'] as num?)}'),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-              TextButton(
-                onPressed: () => Navigator.pop(ctx, true),
-                style: TextButton.styleFrom(foregroundColor: Colors.red),
-                child: const Text('Delete'),
-              ),
-            ],
-          ),
-        );
+        return true;
       },
       onDismissed: (direction) {
         if (direction == DismissDirection.endToStart) {
-          _deleteEntry(e['id']);
+          widget.onSwipeDelete();
         }
       },
       child: InkWell(
-        onTap: () => _editEntry(e),
+        onTap: widget.onEdit,
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           decoration: const BoxDecoration(
@@ -201,7 +332,9 @@ class _DailyEntriesTabState extends ConsumerState<DailyEntriesTab> {
                 width: 40,
                 height: 40,
                 decoration: BoxDecoration(
-                  color: isPersonal ? const Color(0xFF0F52BA).withValues(alpha: 0.1) : const Color(0xFFF59E0B).withValues(alpha: 0.1),
+                  color: isPersonal
+                      ? const Color(0xFF0F52BA).withValues(alpha: 0.1)
+                      : const Color(0xFFF59E0B).withValues(alpha: 0.1),
                   shape: BoxShape.circle,
                 ),
                 child: Icon(
@@ -217,12 +350,19 @@ class _DailyEntriesTabState extends ConsumerState<DailyEntriesTab> {
                   children: [
                     Text(
                       e['category'],
-                      style: theme.textTheme.bodyLarge?.copyWith(fontWeight: FontWeight.w600),
+                      style: widget.theme.textTheme.bodyLarge?.copyWith(fontWeight: FontWeight.w600),
                       overflow: TextOverflow.ellipsis,
                     ),
                     if (e['note'] != null && e['note'].toString().isNotEmpty) ...[
                       const SizedBox(height: 2),
-                      Text(e['note'], style: theme.textTheme.bodySmall?.copyWith(color: const Color(0xFFA1A1AA)), maxLines: 1, overflow: TextOverflow.ellipsis),
+                      Text(
+                        e['note'],
+                        style: widget.theme.textTheme.bodySmall?.copyWith(
+                          color: widget.theme.colorScheme.onSurfaceVariant,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ],
                   ],
                 ),
@@ -232,9 +372,9 @@ class _DailyEntriesTabState extends ConsumerState<DailyEntriesTab> {
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   Text(
-                    '${isIncome ? '+' : '-'}${numberFormat.format(e['amount'])}',
-                    style: theme.textTheme.bodyLarge?.copyWith(
-                      color: isIncome ? Colors.green.shade600 : theme.colorScheme.onSurface,
+                    '${isIncome ? '+' : '-'}${widget.numberFormat.format(e['amount'])}',
+                    style: widget.theme.textTheme.bodyLarge?.copyWith(
+                      color: isIncome ? const Color(0xFF059669) : widget.theme.colorScheme.onSurface,
                       fontWeight: FontWeight.bold,
                       fontFeatures: const [FontFeature.tabularFigures()],
                     ),
@@ -242,9 +382,21 @@ class _DailyEntriesTabState extends ConsumerState<DailyEntriesTab> {
                   const SizedBox(height: 2),
                   Text(
                     DateFormat('dd MMM yyyy').format(DateTime.parse(e['date'])),
-                    style: theme.textTheme.bodySmall?.copyWith(color: const Color(0xFFA1A1AA)),
+                    style: widget.theme.textTheme.bodySmall?.copyWith(
+                      color: widget.theme.colorScheme.onSurfaceVariant,
+                    ),
                   ),
                 ],
+              ),
+              IconButton(
+                tooltip: 'Delete entry',
+                onPressed: widget.onTapDelete,
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                icon: Icon(
+                  Icons.delete_outline,
+                  size: 18,
+                  color: widget.theme.colorScheme.onSurfaceVariant,
+                ),
               ),
             ],
           ),

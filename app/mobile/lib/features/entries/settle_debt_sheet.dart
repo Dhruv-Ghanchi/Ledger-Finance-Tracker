@@ -4,6 +4,7 @@ import '../../core/network/api_client.dart';
 import '../../core/providers/data_providers.dart';
 import '../../core/providers/auth_provider.dart';
 import '../../core/utils/formatters.dart';
+import '../../core/utils/motion.dart';
 import '../../core/utils/premium.dart';
 import '../../core/widgets/luxury_sheet.dart';
 import '../../core/widgets/luxury_controls.dart';
@@ -44,6 +45,7 @@ class _SettleDebtSheetState extends ConsumerState<SettleDebtSheet> {
 
       bumpDataRefresh(ref);
       if (mounted) {
+        AppHaptics.success(context);
         showSuccessSnackbar(context, _generateEntry ? 'IOU settled. Entry created.' : 'IOU marked as settled.');
         Navigator.pop(context, true);
       }
@@ -145,7 +147,7 @@ class _SettleDebtSheetState extends ConsumerState<SettleDebtSheet> {
               value: _scope,
               items: [
                 LuxurySegmentItem(value: 'personal', label: 'Personal', selectedColor: const Color(0xFF0F52BA)),
-                LuxurySegmentItem(value: 'business', label: 'Business', selectedColor: const Color(0xFFF59E0B)),
+                LuxurySegmentItem(value: 'business', label: 'Business', selectedColor: const Color(0xFFB45309)),
               ],
               onChanged: (val) => setState(() => _scope = val),
             ),

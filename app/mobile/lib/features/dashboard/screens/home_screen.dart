@@ -1,8 +1,9 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
-import '../../../core/utils/formatters.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import '../../../core/utils/formatters.dart';
+import '../../../core/utils/motion.dart';
 import '../../../core/providers/workspace_provider.dart';
 import '../../../core/providers/data_providers.dart';
 import '../../../core/providers/auth_provider.dart';
@@ -10,6 +11,8 @@ import '../../../core/providers/dashboard_tab_provider.dart';
 import '../../../core/utils/fy.dart';
 import '../../../core/utils/premium.dart';
 import '../../chat/ai_chat_sheet.dart';
+import '../../entries/add_entry_sheet.dart';
+import '../../../core/widgets/animated_count.dart';
 import '../../../core/widgets/state_views.dart';
 import '../../settings/profile_settings_screen.dart';
 
@@ -33,6 +36,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 
   void _prevMonth() {
+    AppHaptics.tap(context);
     setState(() {
       if (_selectedMonth == 1) {
         _selectedMonth = 12;
@@ -44,6 +48,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 
   void _nextMonth() {
+    AppHaptics.tap(context);
     setState(() {
       if (_selectedMonth == 12) {
         _selectedMonth = 1;
@@ -59,11 +64,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final theme = Theme.of(context);
     final workspace = ref.watch(workspaceProvider);
     final isPersonal = workspace == WorkspaceScope.personal;
-    
+    final scopeColor = isPersonal ? const Color(0xFF0F52BA) : const Color(0xFFF59E0B);
+    final reduced = AppMotion.reduced(context);
+
     final fyStart = currentFYStart();
     final monthlyAsync = ref.watch(monthlySummaryProvider((year: _selectedYear, month: _selectedMonth)));
     final entriesAsync = ref.watch(recentEntriesProvider(fyStart));
-    final nf = const InrFormat();
+    const nf = InrFormat();
 
     final authState = ref.watch(authProvider);
     final dbUser = authState.dbUser;
@@ -106,13 +113,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         title: Center(
           child: InkWell(
             onTap: () {
-              ref.read(workspaceProvider.notifier).state = isPersonal ? WorkspaceScope.business : WorkspaceScope.personal;
+              AppHaptics.tap(context);
+              ref.read(workspaceProvider.notifier).state =
+                  isPersonal ? WorkspaceScope.business : WorkspaceScope.personal;
             },
             borderRadius: BorderRadius.circular(999),
-            child: Container(
+            child: AnimatedContainer(
+              duration: reduced ? Duration.zero : AppMotion.base,
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               decoration: BoxDecoration(
-                color: isPersonal ? const Color(0xFF0F52BA).withValues(alpha: 0.1) : const Color(0xFFF59E0B).withValues(alpha: 0.1),
+                color: scopeColor.withValues(alpha: 0.1),
                 borderRadius: BorderRadius.circular(999),
               ),
               child: Row(
@@ -122,7 +132,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     width: 12,
                     height: 12,
                     decoration: BoxDecoration(
-                      color: isPersonal ? const Color(0xFF0F52BA) : const Color(0xFFF59E0B),
+                      color: scopeColor,
                       borderRadius: BorderRadius.circular(3),
                     ),
                   ),
@@ -130,13 +140,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   Text(
                     isPersonal ? 'Personal' : 'Business',
                     style: TextStyle(
-                      color: isPersonal ? const Color(0xFF0F52BA) : const Color(0xFFF59E0B),
+                      color: isPersonal ? const Color(0xFF0F52BA) : const Color(0xFFB45309),
                       fontWeight: FontWeight.bold,
                       fontSize: 14,
                     ),
                   ),
                   const SizedBox(width: 4),
-                  Icon(Icons.keyboard_arrow_down, size: 16, color: isPersonal ? const Color(0xFF0F52BA) : const Color(0xFFF59E0B)),
+                  Icon(
+                    Icons.keyboard_arrow_down,
+                    size: 16,
+                    color: isPersonal ? const Color(0xFF0F52BA) : const Color(0xFFB45309),
+                  ),
                 ],
               ),
             ),
@@ -148,6 +162,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             child: Center(
               child: InkWell(
                 onTap: () {
+                  AppHaptics.tap(context);
                   showModalBottomSheet(
                     context: context,
                     isScrollControlled: true,
@@ -179,209 +194,355 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       body: monthlyAsync.when(
         data: (monthly) {
           final workspaceData = monthly[isPersonal ? 'personal' : 'business'] ?? {'income': 0, 'expense': 0, 'net': 0};
-          final net = workspaceData['net'] as num;
+          final net = (workspaceData['net'] as num?) ?? 0;
+          final income = (workspaceData['income'] as num?) ?? 0;
+          final expense = (workspaceData['expense'] as num?) ?? 0;
+
+          // Top spend categories for this scope & month
+          final byCat = (workspaceData['by_category'] as Map?) ?? {};
+          final topCategories = byCat.entries
+              .map((e) => (
+                    name: e.key.toString(),
+                    expense: ((e.value as Map)['expense'] as num? ?? 0).toDouble(),
+                  ))
+              .where((e) => e.expense > 0)
+              .toList()
+            ..sort((a, b) => b.expense.compareTo(a.expense));
+          final top3 = topCategories.take(3).toList();
+          final totalScopeExpense = expense.toDouble();
 
           return RefreshIndicator(
-            onRefresh: () async { bumpDataRefresh(ref); ref.invalidate(monthlySummaryProvider); ref.invalidate(recentEntriesProvider); await ref.read(monthlySummaryProvider((year: _selectedYear, month: _selectedMonth)).future); },
+            onRefresh: () async {
+              AppHaptics.tap(context);
+              bumpDataRefresh(ref);
+              ref.invalidate(monthlySummaryProvider);
+              ref.invalidate(recentEntriesProvider);
+              await ref.read(monthlySummaryProvider((year: _selectedYear, month: _selectedMonth)).future);
+            },
             child: ListView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
-            children: [
-              // 1. Total Balance
-              Container(
-                padding: const EdgeInsets.all(24),
-                decoration: BoxDecoration(
-                  gradient: const RadialGradient(
-                    center: Alignment.topLeft,
-                    radius: 2.0,
-                    colors: [Color(0xFFFFFFFF), Color(0xFFF3F4F6)],
-                  ),
-                  borderRadius: BorderRadius.circular(24),
-                  border: Border.all(
-                    color: isPersonal ? const Color(0xFF0F52BA).withValues(alpha: 0.3) : const Color(0xFFF59E0B).withValues(alpha: 0.3), 
-                    width: 1
-                  ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: isPersonal ? const Color(0xFF0F52BA).withValues(alpha: 0.15) : const Color(0xFFF59E0B).withValues(alpha: 0.15), 
-                      blurRadius: 24, 
-                      offset: const Offset(0, 8)
-                    )
-                  ],
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text('Net Balance', style: theme.textTheme.titleMedium?.copyWith(color: const Color(0xFF64646A))),
-                        InkWell(
-                          onTap: () => setState(() => _isObscured = !_isObscured),
-                          child: Icon(_isObscured ? Icons.visibility_off : Icons.visibility, color: const Color(0xFF64646A), size: 20),
-                        ),
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
+              children: [
+                // 1. Hero Net Balance Card (e2 + single subtle radial glow in scope hue)
+                AnimatedContainer(
+                  duration: reduced ? Duration.zero : AppMotion.slow,
+                  padding: const EdgeInsets.all(24),
+                  decoration: BoxDecoration(
+                    gradient: RadialGradient(
+                      center: Alignment.topLeft,
+                      radius: 1.8,
+                      colors: [
+                        // Pre-blended so the surface stays opaque: a translucent stop
+                        // let the coloured glow shadow bleed through the card.
+                        Color.alphaBlend(scopeColor.withValues(alpha: 0.08), const Color(0xFFFFFFFF)),
+                        const Color(0xFFFFFFFF),
                       ],
                     ),
-                    const SizedBox(height: 8),
-                    ClipRect(
-                      child: AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 350),
-                        layoutBuilder: (Widget? currentChild, List<Widget> previousChildren) {
-                          return Stack(
-                            alignment: Alignment.centerLeft,
-                            children: <Widget>[
-                              ...previousChildren,
-                              ?currentChild,
-                            ],
-                          );
-                        },
-                        transitionBuilder: (Widget child, Animation<double> animation) {
-                          return SlideTransition(
-                            position: Tween<Offset>(begin: const Offset(0.0, 0.5), end: Offset.zero).animate(animation),
-                            child: FadeTransition(opacity: animation, child: child),
-                          );
-                        },
-                        child: Text(
-                          _isObscured ? nf.format(net).replaceAll(RegExp(r'\d'), '•') : nf.format(net),
-                          key: ValueKey<String>('net_${net}_$_isObscured'),
-                          style: theme.textTheme.headlineLarge?.copyWith(
-                            fontWeight: FontWeight.bold,
-                            color: const Color(0xFF0F0F10),
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                      ),
+                    borderRadius: BorderRadius.circular(24),
+                    border: Border.all(
+                      color: scopeColor.withValues(alpha: 0.28),
+                      width: 1,
                     ),
-                    const SizedBox(height: 16),
-                    Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                          decoration: BoxDecoration(color: const Color(0xFF10B981).withValues(alpha: 0.1), borderRadius: BorderRadius.circular(999)),
-                          child: Row(
-                            children: [
-                              const Icon(Icons.arrow_upward, color: Color(0xFF10B981), size: 14),
-                              const SizedBox(width: 4),
-                              Text(_isObscured ? nf.format(workspaceData['income']).replaceAll(RegExp(r'\d'), '•') : nf.format(workspaceData['income']), style: const TextStyle(color: Color(0xFF10B981), fontWeight: FontWeight.w600, fontSize: 12, fontFeatures: [FontFeature.tabularFigures()])),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                          decoration: BoxDecoration(color: const Color(0xFFDC2626).withValues(alpha: 0.1), borderRadius: BorderRadius.circular(999)),
-                          child: Row(
-                            children: [
-                              const Icon(Icons.arrow_downward, color: Color(0xFFDC2626), size: 14),
-                              const SizedBox(width: 4),
-                              Text(_isObscured ? nf.format(workspaceData['expense']).replaceAll(RegExp(r'\d'), '•') : nf.format(workspaceData['expense']), style: const TextStyle(color: Color(0xFFDC2626), fontWeight: FontWeight.w600, fontSize: 12, fontFeatures: [FontFeature.tabularFigures()])),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 24),
-              
-              // 2. Month Selector Placeholder
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(DateFormat('MMMM yyyy').format(DateTime(_selectedYear, _selectedMonth)), style: theme.textTheme.titleMedium),
-                  Row(
-                    children: [
-                      IconButton(icon: const Icon(Icons.chevron_left), onPressed: _prevMonth),
-                      IconButton(icon: const Icon(Icons.chevron_right), onPressed: _nextMonth),
+                    boxShadow: [
+                      ...AppDepth.e2,
+                      AppDepth.glow(scopeColor, opacity: 0.16, blurRadius: 28, offset: const Offset(0, 10)),
                     ],
                   ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              
-              
-              // 4. Trial Status
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  border: Border.all(color: theme.colorScheme.primary.withValues(alpha: 0.3)),
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: Row(
-                  children: [
-                    Icon(Icons.workspace_premium, color: theme.colorScheme.primary),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text('Ledger Premium', style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold)),
-                          Text(trialStatusText, style: theme.textTheme.bodySmall),
+                          Text(
+                            'Net Balance',
+                            style: theme.textTheme.titleMedium?.copyWith(color: const Color(0xFF64646A)),
+                          ),
+                          Semantics(
+                            button: true,
+                            label: _isObscured ? 'Show balance' : 'Hide balance',
+                            child: InkWell(
+                              onTap: () {
+                                AppHaptics.tap(context);
+                                setState(() => _isObscured = !_isObscured);
+                              },
+                              borderRadius: BorderRadius.circular(999),
+                              child: Padding(
+                                padding: const EdgeInsets.all(10),
+                                child: Icon(
+                                  _isObscured ? Icons.visibility_off : Icons.visibility,
+                                  color: const Color(0xFF64646A),
+                                  size: 20,
+                                ),
+                              ),
+                            ),
+                          ),
                         ],
                       ),
+                      const SizedBox(height: 6),
+                      AnimatedCount(
+                        value: net,
+                        obscuredText: _isObscured ? nf.format(net).replaceAll(RegExp(r'\d'), '•') : null,
+                        style: theme.textTheme.headlineLarge?.copyWith(
+                          fontWeight: FontWeight.bold,
+                          color: const Color(0xFF0F0F10),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF059669).withValues(alpha: 0.1),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Row(
+                              children: [
+                                const Icon(Icons.arrow_upward, color: Color(0xFF059669), size: 14),
+                                const SizedBox(width: 4),
+                                AnimatedCount(
+                                  value: income,
+                                  obscuredText: _isObscured ? nf.format(income).replaceAll(RegExp(r'\d'), '•') : null,
+                                  style: const TextStyle(
+                                    color: Color(0xFF059669),
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFDC2626).withValues(alpha: 0.1),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Row(
+                              children: [
+                                const Icon(Icons.arrow_downward, color: Color(0xFFDC2626), size: 14),
+                                const SizedBox(width: 4),
+                                AnimatedCount(
+                                  value: expense,
+                                  obscuredText: _isObscured ? nf.format(expense).replaceAll(RegExp(r'\d'), '•') : null,
+                                  style: const TextStyle(
+                                    color: Color(0xFFDC2626),
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 20),
+
+                // 2. Month Selector
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      DateFormat('MMMM yyyy').format(DateTime(_selectedYear, _selectedMonth)),
+                      style: theme.textTheme.titleMedium,
+                    ),
+                    Row(
+                      children: [
+                        IconButton(icon: const Icon(Icons.chevron_left), onPressed: _prevMonth),
+                        IconButton(icon: const Icon(Icons.chevron_right), onPressed: _nextMonth),
+                      ],
                     ),
                   ],
                 ),
-              ),
-              const SizedBox(height: 24),
 
-              // 5. Recent Transactions
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text('Recent Transactions', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold)),
-                  TextButton(
-                    onPressed: () => ref.read(dashboardTabIndexProvider.notifier).state = 2,
-                    child: const Text('See all'),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              
-              entriesAsync.when(
-                data: (entries) {
-                  final recent = entries;
-                  
-                  if (recent.isEmpty) {
-                    return const Center(child: Padding(
-                      padding: EdgeInsets.all(16.0),
-                      child: Text('No recent transactions.'),
-                    ));
-                  }
-                  
-                  return Column(
-                    children: recent.map((e) {
-                      final isIncome = e['type'] == 'income';
-                      return ListTile(
-                        leading: CircleAvatar(
-                          backgroundColor: theme.colorScheme.surfaceContainerHighest,
-                          child: Text(e['category'].substring(0, 1).toUpperCase()),
-                        ),
-                        title: Text(e['category']),
-                        subtitle: Text(e['note'] ?? ''),
-                        trailing: Text(
-                          '${isIncome ? '+' : '-'}${nf.format(e['amount'])}',
-                          style: TextStyle(
-                            color: isIncome ? Colors.green : Colors.red,
-                            fontWeight: FontWeight.bold,
+                // Top Categories Progress Rings (when expenses exist)
+                if (top3.isNotEmpty && totalScopeExpense > 0) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: theme.cardColor,
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(color: const Color(0xFFE2E2E5)),
+                      boxShadow: AppDepth.e1,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Top Spend Share',
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: const Color(0xFF64646A),
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
-                      );
-                    }).toList(),
-                  );
-                },
-                loading: () => const LoadingView(),
-                error: (err, stack) => ErrorView(
-                  message: 'Could not fetch recent transactions.',
-                  onRetry: () => ref.invalidate(recentEntriesProvider),
+                        const SizedBox(height: 12),
+                        Row(
+                          children: top3.map((c) {
+                            final share = (c.expense / totalScopeExpense).clamp(0.0, 1.0);
+                            return Expanded(
+                              child: Column(
+                                children: [
+                                  LedgerProgressRing(
+                                    progress: share,
+                                    size: 46,
+                                    strokeWidth: 4,
+                                    color: scopeColor,
+                                    center: Text(
+                                      '${(share * 100).round()}%',
+                                      style: const TextStyle(
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w700,
+                                        fontFeatures: [FontFeature.tabularFigures()],
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    c.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+                                  ),
+                                  Text(
+                                    nf.format(c.expense),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 10,
+                                      color: Color(0xFF64646A),
+                                      fontFeatures: [FontFeature.tabularFigures()],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          }).toList(),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 16),
+
+                // 4. Trial Status
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: theme.cardColor,
+                    border: Border.all(color: theme.colorScheme.primary.withValues(alpha: 0.25)),
+                    borderRadius: BorderRadius.circular(16),
+                    boxShadow: AppDepth.e1,
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.workspace_premium, color: theme.colorScheme.primary),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('Ledger Premium', style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold)),
+                            Text(trialStatusText, style: theme.textTheme.bodySmall),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              const SizedBox(height: 100), // padding for bottom nav
-            ],
-          ));
+                const SizedBox(height: 24),
+
+                // 5. Recent Transactions
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text('Recent Transactions', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold)),
+                    TextButton(
+                      onPressed: () {
+                        AppHaptics.tap(context);
+                        ref.read(dashboardTabIndexProvider.notifier).state = 2;
+                      },
+                      child: const Text('See all'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+
+                entriesAsync.when(
+                  data: (entries) {
+                    final recent = entries;
+
+                    if (recent.isEmpty) {
+                      return EmptyView(
+                        illustration: EmptyIllustrationType.entries,
+                        accentColor: scopeColor,
+                        title: 'A clean slate. Log your first expense.',
+                        subtitle: 'Your recent transactions will show here.',
+                        action: OutlinedButton.icon(
+                          onPressed: () => showModalBottomSheet(
+                            context: context,
+                            isScrollControlled: true,
+                            backgroundColor: Colors.transparent,
+                            builder: (_) => const AddEntrySheet(),
+                          ),
+                          icon: const Icon(Icons.add, size: 18),
+                          label: const Text('Add entry'),
+                        ),
+                      );
+                    }
+
+                    return Column(
+                      children: recent.map((e) {
+                        final isIncome = e['type'] == 'income';
+                        return ListTile(
+                          onTap: () => showModalBottomSheet(
+                            context: context,
+                            isScrollControlled: true,
+                            backgroundColor: Colors.transparent,
+                            builder: (_) => AddEntrySheet(editingEntry: Map<String, dynamic>.from(e as Map)),
+                          ),
+                          leading: CircleAvatar(
+                            backgroundColor: theme.colorScheme.surfaceContainerHighest,
+                            child: Text(
+                              ((e['category'] as String?)?.trim().isNotEmpty ?? false)
+                                  ? (e['category'] as String).trim().substring(0, 1).toUpperCase()
+                                  : '?',
+                            ),
+                          ),
+                          title: Text((e['category'] ?? '').toString()),
+                          subtitle: Text(e['note'] ?? ''),
+                          trailing: Text(
+                            '${isIncome ? '+' : '-'}${nf.format(e['amount'])}',
+                            style: TextStyle(
+                              color: isIncome ? const Color(0xFF059669) : const Color(0xFFDC2626),
+                              fontWeight: FontWeight.bold,
+                              fontFeatures: const [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    );
+                  },
+                  loading: () => const SizedBox(
+                    height: 200,
+                    child: LoadingView(variant: SkeletonVariant.list, itemCount: 3),
+                  ),
+                  error: (err, stack) => ErrorView(
+                    message: 'Could not fetch recent transactions.',
+                    onRetry: () => ref.invalidate(recentEntriesProvider),
+                  ),
+                ),
+                const SizedBox(height: 100), // padding for bottom nav
+              ],
+            ),
+          );
         },
-        loading: () => const LoadingView(),
+        loading: () => const LoadingView(variant: SkeletonVariant.home),
         error: (err, stack) => ErrorView(
           message: 'Unable to connect to the backend. Please check your internet connection.',
           onRetry: () => ref.invalidate(monthlySummaryProvider),
@@ -437,6 +598,4 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           : null,
     );
   }
-
-
 }

@@ -40,8 +40,14 @@ class _ActivityScreenState extends State<ActivityScreen> {
             preferredSize: const Size.fromHeight(130),
             child: Column(
               children: [
-                // Search & Filter Header
-                Padding(
+                // Search & Filter Header (filter applies to transactions only)
+                Builder(builder: (ctx) {
+                  final tabs = DefaultTabController.of(ctx);
+                  return AnimatedBuilder(
+                    animation: tabs,
+                    builder: (ctx, _) {
+                  final onIous = tabs.index == 1;
+                  return Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
                   child: Row(
                     children: [
@@ -56,7 +62,7 @@ class _ActivityScreenState extends State<ActivityScreen> {
                             controller: _searchController,
                             onChanged: (value) => setState(() => _searchQuery = value),
                             decoration: InputDecoration(
-                              hintText: 'Search category or note...',
+                              hintText: onIous ? 'Search person or note...' : 'Search category or note...',
                               border: InputBorder.none,
                               enabledBorder: InputBorder.none,
                               focusedBorder: InputBorder.none,
@@ -74,6 +80,7 @@ class _ActivityScreenState extends State<ActivityScreen> {
                           ),
                         ),
                       ),
+                      if (!onIous) ...[
                       const SizedBox(width: 12),
                       Material(
                         color: theme.cardColor,
@@ -137,14 +144,18 @@ class _ActivityScreenState extends State<ActivityScreen> {
                           },
                           customBorder: const CircleBorder(),
                           child: const Padding(
-                            padding: EdgeInsets.all(12),
+                            padding: EdgeInsets.all(14),
                             child: Icon(Icons.tune, size: 20, color: Color(0xFF64646A)),
                           ),
                         ),
                       ),
+                      ],
                     ],
                   ),
-                ),
+                );
+                    },
+                  );
+                }),
                 // Sliding Sub-Tabs
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
@@ -180,7 +191,7 @@ class _ActivityScreenState extends State<ActivityScreen> {
         body: TabBarView(
           children: [
             DailyEntriesTab(fyStart: currentFYStart(), typeFilter: _typeFilter, searchQuery: _searchQuery),
-            const DebtsTab(),
+            DebtsTab(searchQuery: _searchQuery),
           ],
         ),
       ),

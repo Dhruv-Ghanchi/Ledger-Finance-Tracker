@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,6 +9,10 @@ import 'package:ledger_mobile/core/network/api_client.dart';
 import 'package:ledger_mobile/core/utils/formatters.dart';
 import 'package:ledger_mobile/core/utils/fy.dart';
 import 'package:ledger_mobile/core/utils/premium.dart';
+import 'package:ledger_mobile/core/providers/data_providers.dart';
+import 'package:ledger_mobile/core/providers/workspace_provider.dart';
+import 'package:ledger_mobile/core/widgets/animated_count.dart';
+import 'package:ledger_mobile/features/dashboard/tabs/daily_entries_tab.dart';
 
 void main() {
   group('formatINR', () {
@@ -163,7 +168,7 @@ void main() {
     await tester.ensureVisible(find.text("Don't have an account? Sign up"));
     await tester.tap(find.text("Don't have an account? Sign up"));
     await tester.pumpAndSettle();
-    for (final k in ['signup-first-name', 'signup-last-name', 'signup-confirm-password', 'signup-terms']) {
+    for (final k in ['signup-first-name', 'signup-last-name', 'signup-phone', 'signup-confirm-password', 'signup-terms']) {
       expect(find.byKey(Key(k)), findsOneWidget, reason: k);
     }
   });
@@ -208,6 +213,148 @@ void main() {
       await tester.tap(find.text('Discard'));
       await tester.pumpAndSettle();
       expect(find.text('SHEET'), findsNothing);
+    });
+  });
+
+  group('form sheet drag-down', () {
+    Future<void> openAndDrag(WidgetTester tester, bool Function() dirty,
+        {double contentHeight = 300}) async {
+      await tester.pumpWidget(MaterialApp(
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => showModalBottomSheet(
+              context: context,
+              isScrollControlled: true,
+              builder: (_) => LuxuryBottomSheet(
+                hasUnsavedChanges: dirty,
+                child: SizedBox(
+                    height: contentHeight,
+                    child: const Align(
+                        alignment: Alignment.topCenter, child: Text('SHEET'))),
+              ),
+            ),
+            child: const Text('open'),
+          ),
+        ),
+      ));
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      await tester.fling(find.text('SHEET'), const Offset(0, 400), 1500);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('closes an untouched sheet', (tester) async {
+      await openAndDrag(tester, () => false);
+      expect(find.text('SHEET'), findsNothing);
+    });
+
+    testWidgets('asks before discarding a half-filled sheet', (tester) async {
+      await openAndDrag(tester, () => true);
+      expect(find.text('Discard changes?'), findsOneWidget);
+      await tester.tap(find.text('Keep editing'));
+      await tester.pumpAndSettle();
+      expect(find.text('SHEET'), findsOneWidget);
+    });
+
+    testWidgets('asks too when the form scrolls (keyboard open)', (tester) async {
+      await openAndDrag(tester, () => true, contentHeight: 2000);
+      expect(find.text('Discard changes?'), findsOneWidget);
+      await tester.tap(find.text('Discard'));
+      await tester.pumpAndSettle();
+      expect(find.text('SHEET'), findsNothing);
+    });
+  });
+
+  group('sign-up phone and legal links', () {
+    test('phone is optional but must look like a number when given', () {
+      String? v(String phone) => validateSignUp(
+            firstName: 'A', phone: phone, password: 'secret1',
+            confirmPassword: 'secret1', agreedToTerms: true);
+      expect(v(''), isNull);
+      expect(v('+91 98765 43210'), isNull);
+      expect(v('(022) 555-0101'), isNull);
+      expect(v('12'), isNotNull);
+      expect(v('call me'), isNotNull);
+    });
+
+    testWidgets('Terms and Privacy Policy are tappable links', (tester) async {
+      await tester.pumpWidget(const ProviderScope(child: MaterialApp(home: LoginScreen())));
+      await tester.ensureVisible(find.text("Don't have an account? Sign up"));
+      await tester.tap(find.text("Don't have an account? Sign up"));
+      await tester.pumpAndSettle();
+      final rich = tester.widget<RichText>(find.descendant(
+        of: find.byKey(const Key('signup-terms')),
+        matching: find.byWidgetPredicate((w) => w is RichText && w.text.toPlainText().contains('Privacy Policy')),
+      ));
+      final links = <String>[];
+      rich.text.visitChildren((span) {
+        if (span is TextSpan && span.recognizer is TapGestureRecognizer) links.add(span.text!);
+        return true;
+      });
+      expect(links, ['Terms', 'Privacy Policy']);
+    });
+  });
+
+  group('AnimatedCount', () {
+    testWidgets('settles on formatted INR value and honours disableAnimations', (tester) async {
+      await tester.pumpWidget(const MaterialApp(
+        home: Scaffold(body: AnimatedCount(value: 12345)),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text('₹12,345'), findsOneWidget);
+
+      await tester.pumpWidget(const MediaQuery(
+        data: MediaQueryData(disableAnimations: true),
+        child: MaterialApp(
+          home: Scaffold(body: AnimatedCount(value: 98765)),
+        ),
+      ));
+      expect(find.text('₹98,765'), findsOneWidget);
+    });
+  });
+
+  group('DailyEntriesTab swipe-to-delete with undo', () {
+    testWidgets('dragging Dismissible deletes optimistically and Undo restores row', (tester) async {
+      final todayStr = DateTime.now().toIso8601String().split('T').first;
+      final sampleEntries = [
+        {
+          'id': 'entry-1',
+          'date': todayStr,
+          'amount': 450,
+          'type': 'expense',
+          'scope': 'personal',
+          'category': 'Coffee',
+          'note': 'Morning brew',
+        },
+      ];
+
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          workspaceProvider.overrideWith((ref) => WorkspaceScope.personal),
+          entriesProvider(2026).overrideWith((ref) async => sampleEntries),
+        ],
+        child: const MaterialApp(
+          home: Scaffold(body: DailyEntriesTab(fyStart: 2026)),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Coffee'), findsOneWidget);
+
+      await tester.drag(find.byType(Dismissible), const Offset(-500, 0));
+      // Pump through Dismissible move + resize animations without exceeding the 4s undo window.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
+
+      expect(find.text('Coffee'), findsNothing);
+      expect(find.text('Undo'), findsOneWidget);
+
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Coffee'), findsOneWidget);
+      expect(find.text('Undo'), findsNothing);
     });
   });
 }

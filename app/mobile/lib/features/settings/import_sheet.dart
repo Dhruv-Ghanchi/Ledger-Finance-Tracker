@@ -209,7 +209,7 @@ class _ImportSheetState extends ConsumerState<ImportSheet> {
                   const SizedBox(width: 8),
                   const Text(
                     'Import & OCR is a Premium feature.',
-                    style: TextStyle(color: Color(0xFFF59E0B), fontWeight: FontWeight.bold, fontSize: 12),
+                    style: TextStyle(color: Color(0xFFB45309), fontWeight: FontWeight.bold, fontSize: 12),
                   ),
                 ],
               ),
@@ -330,7 +330,7 @@ class _ImportSheetState extends ConsumerState<ImportSheet> {
                           child: _ScopeChoiceButton(
                             label: 'Business',
                             selected: entry['scope'] == 'business',
-                            color: const Color(0xFF059669),
+                            color: const Color(0xFFF59E0B),
                             onTap: () => setState(() => entry['scope'] = 'business'),
                           ),
                         ),
