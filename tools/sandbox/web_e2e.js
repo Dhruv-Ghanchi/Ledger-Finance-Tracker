@@ -53,6 +53,7 @@ const check = (id, desc, ok, detail = '') => { results.push([id, desc, !!ok, det
   check('W4', 'category dropdown is populated', await opts.count() > 0, await opts.count());
   await shot('05-category-dropdown');
   await opts.first().click();
+  if (await page.locator('[data-testid="entry-note-toggle"]').count()) await page.click('[data-testid="entry-note-toggle"]');
   await page.fill('[data-testid="entry-note"]', 'Dinner <b>not bold</b> ☕');
   await page.click('[data-testid="entry-save"]');
   await page.waitForTimeout(2000);

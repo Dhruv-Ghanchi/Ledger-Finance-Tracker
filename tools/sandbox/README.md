@@ -28,6 +28,7 @@ Each long-running service in its own terminal, from `tools/sandbox/`:
 docker run -d --name ledger-sbx-pg -p 55432:5432 -e POSTGRES_USER=ledger -e POSTGRES_PASSWORD=sbxpass -e POSTGRES_DB=ledger postgres:16
 npm run emulator                                   # Firebase Auth emulator on :9099
 python smtp_sink.py out/mail 2525                  # SMTP sink
+(source env.sh && cd ../../app/backend && python -m alembic upgrade head)  # schema; required on a fresh DB
 source env.sh && python run_api.py ../../app/backend   # API on :8765
 
 # web app on :3100 pointed at the sandbox
