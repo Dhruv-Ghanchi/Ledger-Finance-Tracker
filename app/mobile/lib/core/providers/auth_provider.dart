@@ -178,8 +178,11 @@ class AuthNotifier extends StateNotifier<AuthState> {
     if (user == null) return null;
     await user.reload();
     final fresh = FirebaseAuth.instance.currentUser;
-    await fresh?.getIdToken(true);
-    if (fresh != null) {
+    // Polled every few seconds by the verify screen: only refresh the token
+    // and rebuild once the address is actually verified.
+    if (fresh == null || (!fresh.emailVerified && !state.emailVerified)) return fresh;
+    await fresh.getIdToken(true);
+    {
       state = AuthState(
         firebaseUser: fresh,
         dbUser: state.dbUser,
