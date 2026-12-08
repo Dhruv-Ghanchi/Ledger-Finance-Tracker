@@ -11,6 +11,10 @@ PG = os.environ.get("SBX_PG_URL", "postgresql://ledger:sbxpass@127.0.0.1:55432/l
 OUT = os.environ.get("SBX_OUT", os.path.join(os.path.dirname(os.path.abspath(__file__)), "out"))
 MAIL = os.path.join(OUT, "mail")
 WHSEC = b"sbx_whsec"
+RZP = os.environ.get("SBX_RZP_BASE", "http://127.0.0.1:8766")
+RZP_KEY = os.environ.get("RAZORPAY_KEY_ID", "rzp_test_sandboxfake")
+FB_ROOT = "http://127.0.0.1:9099"
+PROJECT = os.environ.get("GCLOUD_PROJECT", "ledger-finance-app-49bdc")
 RUN = uuid.uuid4().hex[:6]
 RESULTS = []
 
@@ -71,6 +75,107 @@ def mails_since(t0):
 
 def fy_of(d: date) -> int:
     return d.year if d.month >= 4 else d.year - 1
+
+
+async def p11_purchase_journey(pg, q, pw):
+    who = "Nisha@web"
+    em = f"nisha.{RUN}@sbx.test"
+    tok, uid = await fb_signup(em, pw, verify=False)
+    N = Session("Nisha", "web", tok, uid)
+    r = await N.req("POST", "/users/sync", json={"name": "Nisha", "provider": "password"})
+    check("P11.1", who, "unverified sign-up: sync still allowed", r.status_code == 200, r.text[:150])
+    r = await N.req("GET", "/entries"); r2 = await N.req("POST", "/payments/subscribe", json={"plan": "monthly"})
+    check("P11.2", who, "unverified: entries + subscribe -> 403 email_not_verified", r.status_code == 403 and "email_not_verified" in r.text and r2.status_code == 403, (r.status_code, r2.status_code))
+
+    # Real emulator email-verification flow: send the email, open the link.
+    async with httpx.AsyncClient() as c:
+        r = await c.post(f"{FB}/accounts:sendOobCode?key=sbx", json={"requestType": "VERIFY_EMAIL", "idToken": tok})
+        codes = (await c.get(f"{FB_ROOT}/emulator/v1/projects/{PROJECT}/oobCodes")).json().get("oobCodes", [])
+        mine = [x for x in codes if x.get("email") == em and x.get("requestType") == "VERIFY_EMAIL"]
+        check("P11.3", who, "verification email issued", r.status_code == 200 and mine, (r.status_code, len(mine)))
+        if mine:
+            await c.get(mine[-1]["oobLink"], follow_redirects=True)
+    r = await N.req("GET", "/entries")
+    check("P11.4", who, "old (pre-verify) token still blocked until refreshed", r.status_code == 403, r.status_code)
+    tok, _ = await fb_signin(em, pw)
+    await N.http.aclose(); N = Session("Nisha", "web", tok, uid)
+    r = await N.req("GET", "/entries")
+    check("P11.5", who, "after clicking link + token refresh: feature routes open", r.status_code == 200, r.status_code)
+
+    await pg.execute("update users set trial_end=now()-interval '1 minute' where firebase_uid=$1", uid)
+    r = await N.req("POST", "/categories", json={"name": "Gym", "type": "expense"})
+    check("P11.6", who, "trial over: premium feature -> 403", r.status_code == 403, r.status_code)
+
+    r = await N.req("POST", "/payments/subscribe", json={"plan": "monthly"})
+    ok = r.status_code == 200
+    sub_id = r.json().get("subscription_id") if ok else None
+    row = await pg.fetchrow("select status,plan,razorpay_customer_id from subscriptions where razorpay_subscription_id=$1", sub_id)
+    cust = await q("select razorpay_customer_id from users where firebase_uid=$1", uid)
+    async with httpx.AsyncClient() as c:
+        rz = (await c.get(f"{RZP}/v1/subscriptions/{sub_id}")).json() if sub_id else {}
+    check("P11.7", who, "subscribe: Razorpay sub created (finite count, our notes), DB row + customer saved",
+          ok and r.json().get("key_id") == RZP_KEY and row and row["status"] == "created" and row["plan"] == "monthly" and cust and cust == row["razorpay_customer_id"]
+          and rz.get("total_count") == 120 and rz.get("notes", {}).get("firebase_uid") == uid, (r.status_code, r.text[:120], row, rz.get("total_count")))
+
+    bad = {"razorpay_payment_id": "pay_forged", "razorpay_subscription_id": sub_id, "razorpay_signature": "0" * 64}
+    r = await N.req("POST", "/payments/verify", json=bad)
+    st = await q("select subscription_status from users where firebase_uid=$1", uid)
+    check("P11.8", who, "forged checkout signature -> 400, no access", r.status_code == 400 and st != "active", (r.status_code, st))
+
+    async with httpx.AsyncClient() as c:
+        paid = (await c.post(f"{RZP}/sbx/pay/{sub_id}")).json()   # the hosted checkout succeeds
+    # Someone else replaying Nisha's valid checkout response gets nothing.
+    tO, uO = await fb_signup(f"other.{RUN}@sbx.test", pw)
+    O = Session("Other", "web", tO, uO); await O.req("POST", "/users/sync", json={"name": "Other", "provider": "password"})
+    r = await O.req("POST", "/payments/verify", json=paid)
+    ost = await q("select subscription_status from users where firebase_uid=$1", uO)
+    check("P11.9", "Other@web", "another account replaying Nisha's checkout -> 404, no access", r.status_code == 404 and ost != "active", (r.status_code, ost))
+    await O.req("DELETE", "/users/me"); await O.http.aclose()
+
+    r = await N.req("POST", "/payments/verify", json=paid)
+    u = await pg.fetchrow("select plan,subscription_status,subscription_expiry from users where firebase_uid=$1", uid)
+    days = (u["subscription_expiry"] - datetime.now(timezone.utc)).days if u["subscription_expiry"] else None
+    check("P11.10", who, "verify after checkout -> active monthly, ~30 days, immediately (no webhook needed)",
+          r.status_code == 200 and r.json().get("active") and u["plan"] == "monthly" and u["subscription_status"] == "active" and days in (29, 30), (r.status_code, r.text[:150], dict(u)))
+    r = await N.req("POST", "/categories", json={"name": "Gym", "type": "expense"})
+    r2 = await N.req("POST", "/users/sync", json={})
+    me = r2.json() if r2.status_code == 200 else {}
+    me = me.get("user", me)
+    check("P11.11", who, "premium feature unlocked; app sync reports monthly/active", r.status_code == 200 and me.get("plan") == "monthly" and me.get("subscription_status") == "active", (r.status_code, r2.status_code, r2.text[:150]))
+    r = await N.req("POST", "/payments/verify", json=paid)
+    u2 = await pg.fetchrow("select subscription_expiry from users where firebase_uid=$1", uid)
+    check("P11.12", who, "verify replayed: idempotent, expiry unchanged", r.status_code == 200 and u2["subscription_expiry"] == u["subscription_expiry"], (r.status_code, u2, u["subscription_expiry"]))
+    r = await N.req("POST", "/payments/subscribe", json={"plan": "yearly"})
+    check("P11.13", who, "second subscribe while active -> 409 (no double billing)", r.status_code == 409, (r.status_code, r.text[:120]))
+
+    async with httpx.AsyncClient() as c:
+        ent = (await c.get(f"{RZP}/v1/subscriptions/{sub_id}")).json()
+    pay = {"id": paid["razorpay_payment_id"], "entity": "payment", "amount": 9900, "currency": "INR", "status": "captured", "method": "upi", "invoice_id": f"inv_n_{RUN}"}
+    stale = {**ent, "current_end": ent["current_end"] - 20 * 86400}
+    body = json.dumps({"entity": "event", "event": "subscription.charged", "payload": {"subscription": {"entity": stale}, "payment": {"entity": pay}}, "created_at": int(time.time())}).encode()
+    async with httpx.AsyncClient(base_url=API) as c:
+        r = await c.post("/payments/webhook", content=body, headers={"X-Razorpay-Signature": sign(body), "Content-Type": "application/json"})
+    u3 = await pg.fetchrow("select subscription_expiry from users where firebase_uid=$1", uid)
+    n = await q("select count(*) from payments where razorpay_payment_id=$1", pay["id"])
+    check("P11.14", who, "late webhook: payment recorded once, expiry never shortened", r.status_code == 200 and n == 1 and u3["subscription_expiry"] == u["subscription_expiry"], (r.status_code, n, u3, u["subscription_expiry"]))
+
+    r = await N.req("POST", "/payments/cancel")
+    u4 = await pg.fetchrow("select subscription_status,subscription_expiry from users where firebase_uid=$1", uid)
+    async with httpx.AsyncClient() as c:
+        rzs = (await c.get(f"{RZP}/v1/subscriptions/{sub_id}")).json().get("status")
+    r2 = await N.req("POST", "/categories", json={"name": "Yoga", "type": "expense"})
+    check("P11.15", who, "cancel: Razorpay sub cancelled, paid time kept, premium still works", r.status_code == 200 and rzs == "cancelled" and u4["subscription_expiry"] == u["subscription_expiry"] and r2.status_code == 200, (r.status_code, r.text[:120], rzs, dict(u4), r2.status_code))
+    # Cancellation is confirmed by Razorpay's webhook; it must keep the paid period.
+    body = json.dumps({"entity": "event", "event": "subscription.cancelled", "payload": {"subscription": {"entity": {**ent, "status": "cancelled"}}}, "created_at": int(time.time())}).encode()
+    async with httpx.AsyncClient(base_url=API) as c:
+        await c.post("/payments/webhook", content=body, headers={"X-Razorpay-Signature": sign(body), "Content-Type": "application/json"})
+    r = await N.req("POST", "/payments/subscribe", json={"plan": "monthly"})
+    new_sub = r.json().get("subscription_id") if r.status_code == 200 else None
+    async with httpx.AsyncClient() as c:
+        start_at = (await c.get(f"{RZP}/v1/subscriptions/{new_sub}")).json().get("start_at") if new_sub else None
+    exp = int(u["subscription_expiry"].timestamp())
+    check("P11.16", who, "resubscribe during paid period: billing starts at current expiry", r.status_code == 200 and start_at and abs(start_at - exp) <= 1, (r.status_code, r.text[:120], start_at, exp))
+    await N.http.aclose()
 
 
 async def main():
@@ -354,7 +459,7 @@ async def main():
     r3 = await W.req("GET", "/payments/subscription")
     check("P7.1", W.who, "trial expired: premium -> 403, free features still work", r.status_code == 403 and r2.status_code == 200 and r3.status_code == 200, (r.status_code, r2.status_code, r3.status_code))
     r = await W.req("POST", "/payments/subscribe", json={"plan": "monthly"})
-    check("P7.2", W.who, "subscribe with gateway down/invalid keys -> clean 5xx/4xx, not crash", r.status_code in (400, 402, 502, 503), f"{r.status_code} {r.text[:150]}")
+    check("P7.2", W.who, "subscribe (Razorpay stub) -> subscription id + server key", r.status_code == 200 and r.json().get("subscription_id", "").startswith("sub_") and r.json().get("key_id") == RZP_KEY, f"{r.status_code} {r.text[:150]}")
     sub_id = f"sub_sbx_{RUN}"
     await pg.execute("insert into subscriptions(id,user_id,razorpay_subscription_id,plan,status,cancel_at_period_end,created_at,extra_data) values($1,$2,$3,'monthly','created',false,now(),'{}')", str(uuid.uuid4()), uW, sub_id)
     now = int(time.time()); end = now + 30 * 86400
@@ -423,6 +528,10 @@ async def main():
     r = await M.req("GET", "/entries", params={"fy_start": fy})
     check("P10.3", M.who, "deleted user's old token: no data leak, no 500", r.status_code in (200, 401, 403, 404) and (r.status_code != 200 or r.json() == []), (r.status_code, r.text[:100]))
 
+
+    # ── P11 new customer journey: sign-up -> verify email -> subscribe -> premium ──
+    await p11_purchase_journey(pg, q, pw)
+
     for s in (W, M, Hw, Hm):
         await s.http.aclose()
     await pg.close()
@@ -430,8 +539,8 @@ async def main():
     print(f"\nTOTAL {len(RESULTS)}  PASS {len(RESULTS)-len(fails)}  FAIL {len(fails)}")
     for f in fails:
         print(f"  FAIL [{f[0]}] {f[1]}: {f[2]} -> {f[4]}")
-    return 1 if fails else 0
     json.dump(RESULTS, open(os.path.join(OUT, "api_results.json"), "w"), default=str, indent=1)
+    return 1 if fails else 0
 
 
 sys.exit(asyncio.run(main()))

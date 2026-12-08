@@ -7,3 +7,4 @@ export RAZORPAY_KEY_ID=rzp_test_sandboxfake RAZORPAY_KEY_SECRET=sbx_fake_secret 
 export RAZORPAY_PLAN_MONTHLY=plan_sbx_m RAZORPAY_PLAN_YEARLY=plan_sbx_y
 export SMTP_HOST=127.0.0.1 SMTP_PORT=2525 SMTP_USER=ledger@sandbox.test SMTP_PASSWORD=x CONTACT_EMAIL_TO=owner@sandbox.test
 export SBX_PG_URL=postgresql://ledger:sbxpass@${SBX_PG_HOST:-127.0.0.1}:55432/ledger
+export SBX_RZP_BASE=http://127.0.0.1:8766
