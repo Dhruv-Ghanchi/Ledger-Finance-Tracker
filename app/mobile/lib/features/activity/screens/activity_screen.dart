@@ -58,7 +58,10 @@ class _ActivityScreenState extends State<ActivityScreen> {
                             borderRadius: BorderRadius.circular(999),
                             border: Border.all(color: const Color(0xFFE2E2E5)),
                           ),
-                          child: TextField(
+                          child: Semantics(
+                            label: onIous ? 'Search IOUs' : 'Search entries',
+                            textField: true,
+                            child: TextField(
                             controller: _searchController,
                             onChanged: (value) => setState(() => _searchQuery = value),
                             decoration: InputDecoration(
@@ -71,12 +74,14 @@ class _ActivityScreenState extends State<ActivityScreen> {
                                   ? null
                                   : IconButton(
                                       icon: const Icon(Icons.close, size: 18, color: Color(0xFF64646A)),
+                                      tooltip: 'Clear search',
                                       onPressed: () {
                                         _searchController.clear();
                                         setState(() => _searchQuery = '');
                                       },
                                     ),
                             ),
+                          ),
                           ),
                         ),
                       ),

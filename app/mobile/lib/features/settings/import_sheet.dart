@@ -130,9 +130,15 @@ class _ImportSheetState extends ConsumerState<ImportSheet> {
       final dio = ref.read(apiClientProvider);
       final res = await dio.post('/entries/import/confirm', data: {'entries': _drafts});
       final inserted = res.data['inserted_count'] ?? 0;
+      final skipped = res.data['skipped_duplicates'] ?? 0;
       bumpDataRefresh(ref);
       if (mounted) {
-        showSuccessSnackbar(context, 'Successfully imported $inserted entries!');
+        showSuccessSnackbar(
+          context,
+          skipped is int && skipped > 0
+              ? 'Imported $inserted entries. Skipped $skipped duplicate${skipped == 1 ? '' : 's'}.'
+              : 'Successfully imported $inserted entries!',
+        );
         Navigator.pop(context, true);
       }
     } on DioException catch (e) {
@@ -155,6 +161,8 @@ class _ImportSheetState extends ConsumerState<ImportSheet> {
     final categoriesAsync = ref.watch(categoriesProvider);
 
     return LuxuryBottomSheet(
+      // AI-parsed drafts take a while to produce; don't lose them to a stray swipe.
+      hasUnsavedChanges: () => _drafts.isNotEmpty || _fileBytes != null,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -236,7 +244,10 @@ class _ImportSheetState extends ConsumerState<ImportSheet> {
             ..._drafts.asMap().entries.map((e) {
               final index = e.key;
               final entry = e.value;
+              // Keyed by the draft itself so removing one card doesn't shift
+              // another card's field state onto it.
               return Container(
+                key: ObjectKey(entry),
                 margin: const EdgeInsets.only(bottom: 16),
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
@@ -248,16 +259,26 @@ class _ImportSheetState extends ConsumerState<ImportSheet> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    Row(
+                      children: [
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                       decoration: BoxDecoration(
-                        color: entry['type'] == 'income' ? const Color(0xFF10B981).withValues(alpha: 0.1) : const Color(0xFFEF4444).withValues(alpha: 0.1),
+                        color: entry['type'] == 'income' ? const Color(0xFF059669).withValues(alpha: 0.1) : const Color(0xFFDC2626).withValues(alpha: 0.1),
                         borderRadius: BorderRadius.circular(6),
                       ),
                       child: Text(
                         (entry['type'] ?? 'expense').toString().toUpperCase(),
-                        style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 1.2, color: entry['type'] == 'income' ? const Color(0xFF10B981) : const Color(0xFFEF4444)),
+                        style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 1.2, color: entry['type'] == 'income' ? const Color(0xFF059669) : const Color(0xFFDC2626)),
                       ),
+                    ),
+                        const Spacer(),
+                        IconButton(
+                          tooltip: 'Remove this entry',
+                          icon: const Icon(Icons.delete_outline, color: Color(0xFFDC2626)),
+                          onPressed: () => setState(() => _drafts.removeAt(index)),
+                        ),
+                      ],
                     ),
                     const SizedBox(height: 16),
                     Row(
@@ -351,8 +372,15 @@ class _ImportSheetState extends ConsumerState<ImportSheet> {
                         }).toList()
                           ..sort((a, b) => (a['name'] as String).compareTo(b['name'] as String));
 
+                        // The AI may suggest a category this user doesn't have
+                        // (or can't use on the free plan); a value missing from
+                        // the items would crash the dropdown, so make them pick.
+                        final current = entry['_category'];
+                        final hasCurrent = filtered.any((c) => c['name'] == current);
                         return DropdownButtonFormField<String>(
-                          initialValue: entry['_category'],
+                          key: ValueKey('import-cat-${identityHashCode(entry)}-${entry['type']}-$hasCurrent'),
+                          initialValue: hasCurrent ? current : null,
+                          hint: const Text('Choose a category'),
                           isExpanded: true,
                           decoration: InputDecoration(
                             isDense: true,

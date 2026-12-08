@@ -15,6 +15,7 @@ import '../../entries/add_entry_sheet.dart';
 import '../../../core/widgets/animated_count.dart';
 import '../../../core/widgets/state_views.dart';
 import '../../settings/profile_settings_screen.dart';
+import '../../settings/premium_upgrade_sheet.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
@@ -268,7 +269,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                               },
                               borderRadius: BorderRadius.circular(999),
                               child: Padding(
-                                padding: const EdgeInsets.all(10),
+                                padding: const EdgeInsets.all(14),
                                 child: Icon(
                                   _isObscured ? Icons.visibility_off : Icons.visibility,
                                   color: const Color(0xFF64646A),
@@ -430,8 +431,23 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 ],
                 const SizedBox(height: 16),
 
-                // 4. Trial Status
-                Container(
+                // 4. Trial Status (tap to upgrade unless already on a paid plan)
+                Semantics(
+                  button: !onPaidPlan,
+                  hint: onPaidPlan ? null : 'Opens Ledger Premium plans',
+                  child: GestureDetector(
+                  onTap: onPaidPlan
+                      ? null
+                      : () {
+                          AppHaptics.tap(context);
+                          showModalBottomSheet(
+                            context: context,
+                            isScrollControlled: true,
+                            backgroundColor: Colors.transparent,
+                            builder: (ctx) => const PremiumUpgradeSheet(),
+                          );
+                        },
+                  child: Container(
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
                     color: theme.cardColor,
@@ -452,7 +468,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           ],
                         ),
                       ),
+                      if (!onPaidPlan) const Icon(Icons.chevron_right, color: Color(0xFF64646A)),
                     ],
+                  ),
+                ),
                   ),
                 ),
                 const SizedBox(height: 24),

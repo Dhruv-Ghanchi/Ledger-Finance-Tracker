@@ -82,7 +82,7 @@ class _DailyEntriesTabState extends ConsumerState<DailyEntriesTab> {
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
           TextButton(
             onPressed: () => Navigator.pop(ctx, true),
-            style: TextButton.styleFrom(foregroundColor: Colors.red),
+            style: TextButton.styleFrom(foregroundColor: const Color(0xFFDC2626)),
             child: const Text('Delete'),
           ),
         ],
@@ -168,13 +168,15 @@ class _DailyEntriesTabState extends ConsumerState<DailyEntriesTab> {
         final today = DateTime(now.year, now.month, now.day);
         final yesterday = today.subtract(const Duration(days: 1));
 
-        int byDateDesc(Map<String, dynamic> a, Map<String, dynamic> b) =>
-            DateTime.parse(b['date']).compareTo(DateTime.parse(a['date']));
+        // A malformed date from the server must not take the whole list down.
+        DateTime dateOf(Map<String, dynamic> e) =>
+            DateTime.tryParse('${e['date']}') ?? DateTime.fromMillisecondsSinceEpoch(0);
+        int byDateDesc(Map<String, dynamic> a, Map<String, dynamic> b) => dateOf(b).compareTo(dateOf(a));
         final sorted = [for (final e in entries) Map<String, dynamic>.from(e as Map)]..sort(byDateDesc);
 
         final groups = <String, List<Map<String, dynamic>>>{};
         for (final e in sorted) {
-          final d = DateTime.parse(e['date']);
+          final d = dateOf(e);
           final day = DateTime(d.year, d.month, d.day);
           final String heading;
           if (day.isAfter(today)) {
@@ -281,7 +283,14 @@ class _SwipeableEntryRowState extends State<_SwipeableEntryRow> {
         color: const Color(0xFF0F52BA),
         alignment: Alignment.centerLeft,
         padding: const EdgeInsets.only(left: 20),
-        child: const Icon(Icons.edit, color: Colors.white),
+        child: const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.edit, color: Colors.white),
+            SizedBox(width: 8),
+            Text('Edit', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+          ],
+        ),
       ),
       secondaryBackground: Container(
         color: const Color(0xFFDC2626),
@@ -289,7 +298,14 @@ class _SwipeableEntryRowState extends State<_SwipeableEntryRow> {
         padding: const EdgeInsets.only(right: 20),
         child: Transform.scale(
           scale: iconScale,
-          child: const Icon(Icons.delete, color: Colors.white),
+          child: const Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('Delete', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+              SizedBox(width: 8),
+              Icon(Icons.delete, color: Colors.white),
+            ],
+          ),
         ),
       ),
       onUpdate: (details) {
@@ -381,7 +397,7 @@ class _SwipeableEntryRowState extends State<_SwipeableEntryRow> {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    DateFormat('dd MMM yyyy').format(DateTime.parse(e['date'])),
+                    shortDate('${e['date']}'),
                     style: widget.theme.textTheme.bodySmall?.copyWith(
                       color: widget.theme.colorScheme.onSurfaceVariant,
                     ),

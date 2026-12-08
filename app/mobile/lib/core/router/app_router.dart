@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../providers/auth_provider.dart';
 import '../../features/auth/login_screen.dart';
+import '../../features/auth/verify_email_screen.dart';
 import '../../features/dashboard/dashboard_screen.dart';
 
 /// Bridges Riverpod auth changes to GoRouter so the router is built ONCE.
@@ -12,7 +13,8 @@ class _AuthRefresh extends ChangeNotifier {
   _AuthRefresh(Ref ref) {
     ref.listen<AuthState>(authProvider, (prev, next) {
       if (prev?.isLoading != next.isLoading ||
-          prev?.firebaseUser?.uid != next.firebaseUser?.uid) {
+          prev?.firebaseUser?.uid != next.firebaseUser?.uid ||
+          prev?.needsEmailVerification != next.needsEmailVerification) {
         notifyListeners();
       }
     });
@@ -35,12 +37,14 @@ final routerProvider = Provider<GoRouter>((ref) {
       if (auth.isLoading) return null;
       final isAuth = auth.firebaseUser != null;
       if (!isAuth) return onPublic ? null : '/login';
-      if (onPublic || loc == '/') return '/dashboard';
+      if (auth.needsEmailVerification) return loc == '/verify' ? null : '/verify';
+      if (onPublic || loc == '/' || loc == '/verify') return '/dashboard';
       return null;
     },
     routes: [
       GoRoute(path: '/', builder: (context, state) => const _Splash()),
       GoRoute(path: '/login', builder: (context, state) => const LoginScreen()),
+      GoRoute(path: '/verify', builder: (context, state) => const VerifyEmailScreen()),
       GoRoute(path: '/dashboard', builder: (context, state) => const DashboardScreen()),
     ],
   );

@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../core/network/api_client.dart';
 import '../../core/providers/workspace_provider.dart';
 import '../../core/utils/app_fonts.dart';
@@ -323,6 +324,17 @@ class _AdvisorCard extends StatelessWidget {
                     ],
                   ),
                 ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: accent.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    'LEDGER PARTNER',
+                    style: theme.textTheme.labelSmall?.copyWith(color: accent, fontSize: 9, fontWeight: FontWeight.w700, letterSpacing: 0.8),
+                  ),
+                ),
               ],
             ),
           ),
@@ -330,13 +342,13 @@ class _AdvisorCard extends StatelessWidget {
             padding: const EdgeInsets.all(12),
             child: Column(
               children: const [
-                _AdvisorRow(icon: Icons.phone, primary: '+91 9820926446', sub: 'Click to call'),
+                _AdvisorRow(icon: Icons.phone, primary: '+91 9820926446', sub: 'Tap to call', url: 'tel:+919820926446'),
                 SizedBox(height: 4),
-                _AdvisorRow(icon: Icons.email_outlined, primary: 'chandrakantlic@gmail.com', sub: 'Click to email'),
+                _AdvisorRow(icon: Icons.email_outlined, primary: 'chandrakantlic@gmail.com', sub: 'Tap to email', url: 'mailto:chandrakantlic@gmail.com'),
                 SizedBox(height: 4),
-                _AdvisorRow(icon: Icons.language, primary: 'www.ghanchiinvest.com', sub: 'Visit website'),
+                _AdvisorRow(icon: Icons.language, primary: 'www.ghanchiinvest.com', sub: 'Visit website', url: 'https://www.ghanchiinvest.com'),
                 SizedBox(height: 4),
-                _AdvisorRow(icon: Icons.location_on_outlined, primary: 'Shop No. 27, Sector 11, CBD Belapur, Navi Mumbai', sub: 'Get directions'),
+                _AdvisorRow(icon: Icons.location_on_outlined, primary: 'Shop No. 27, Sector 11, CBD Belapur, Navi Mumbai', sub: 'Get directions', url: 'https://www.google.com/maps/search/?api=1&query=Shop+No.+27%2C+Sector+11%2C+CBD+Belapur%2C+Navi+Mumbai'),
               ],
             ),
           ),
@@ -351,11 +363,29 @@ class _AdvisorRow extends StatelessWidget {
   final String primary;
   final String sub;
 
-  const _AdvisorRow({required this.icon, required this.primary, required this.sub});
+  final String url;
+
+  const _AdvisorRow({required this.icon, required this.primary, required this.sub, required this.url});
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    return Semantics(
+      button: true,
+      label: '$primary. $sub',
+      excludeSemantics: true,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: () => launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+          child: _content(theme),
+        ),
+      ),
+    );
+  }
+
+  Widget _content(ThemeData theme) {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [

@@ -139,6 +139,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         try {
           await credential.user?.updateDisplayName(fullName);
         } catch (_) {}
+        // Email/password accounts must confirm their address before using Ledger.
+        try {
+          await credential.user?.sendEmailVerification();
+        } catch (_) {}
 
         final promo = _promoCodeController.text.trim();
         final synced = await ref

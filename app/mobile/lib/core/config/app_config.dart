@@ -28,8 +28,7 @@ class AppConfig {
     defaultValue: 'https://ledger-dhruv-ghanchi.vercel.app',
   );
 
-  static const String razorpayKeyId = String.fromEnvironment(
-    'RAZORPAY_KEY_ID',
-    defaultValue: 'rzp_test_TMCLkHZWo6QOvj',
-  );
+  /// Fallback only: the API returns the key to use with each checkout, so
+  /// builds can't end up in a different Razorpay mode than the server.
+  static const String razorpayKeyId = String.fromEnvironment('RAZORPAY_KEY_ID');
 }

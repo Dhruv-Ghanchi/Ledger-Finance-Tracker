@@ -4,16 +4,34 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../network/api_client.dart';
 
+/// Mirrors the API's rule: only email/password accounts have to confirm their
+/// address (Google etc. are verified by the provider). Build with
+/// --dart-define=REQUIRE_EMAIL_VERIFICATION=false to switch it off.
+const bool kRequireEmailVerification =
+    bool.fromEnvironment('REQUIRE_EMAIL_VERIFICATION', defaultValue: true);
+
+bool userNeedsEmailVerification(User? user) {
+  if (!kRequireEmailVerification || user == null || user.emailVerified) return false;
+  return user.providerData.any((p) => p.providerId == 'password');
+}
+
 class AuthState {
   final User? firebaseUser;
   final Map<String, dynamic>? dbUser;
   final bool isLoading;
+  /// Snapshot of firebaseUser.emailVerified; the User object is mutated in
+  /// place by reload(), so listeners compare this instead.
+  final bool emailVerified;
 
   AuthState({
     this.firebaseUser,
     this.dbUser,
     this.isLoading = true,
-  });
+    bool? emailVerified,
+  }) : emailVerified = emailVerified ?? (firebaseUser?.emailVerified ?? false);
+
+  bool get needsEmailVerification =>
+      firebaseUser != null && !emailVerified && userNeedsEmailVerification(firebaseUser);
 
   AuthState copyWith({
     User? firebaseUser,
@@ -24,6 +42,7 @@ class AuthState {
       firebaseUser: firebaseUser ?? this.firebaseUser,
       dbUser: dbUser ?? this.dbUser,
       isLoading: isLoading ?? this.isLoading,
+      emailVerified: firebaseUser?.emailVerified ?? emailVerified,
     );
   }
 }
@@ -149,6 +168,29 @@ class AuthNotifier extends StateNotifier<AuthState> {
       debugPrint('Failed to manual sync: $e');
       return null;
     }
+  }
+
+  /// Re-reads the Firebase user (e.g. after they tap the link in the
+  /// verification email) and forces a fresh ID token so the API sees
+  /// email_verified=true. Returns the refreshed user.
+  Future<User?> reloadUser() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return null;
+    await user.reload();
+    final fresh = FirebaseAuth.instance.currentUser;
+    await fresh?.getIdToken(true);
+    if (fresh != null) {
+      state = AuthState(
+        firebaseUser: fresh,
+        dbUser: state.dbUser,
+        isLoading: state.isLoading,
+        emailVerified: fresh.emailVerified,
+      );
+      if (!userNeedsEmailVerification(fresh) && state.dbUser == null) {
+        await syncWithBackend(user: fresh);
+      }
+    }
+    return fresh;
   }
 
   Future<void> logout() async {

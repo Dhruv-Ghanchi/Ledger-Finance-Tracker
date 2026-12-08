@@ -53,7 +53,11 @@ class LuxurySegmentedToggle<T> extends StatelessWidget {
             children: items.map((item) {
               final selected = value == item.value;
               return Expanded(
-                child: GestureDetector(
+                child: Semantics(
+                  button: true,
+                  selected: selected,
+                  inMutuallyExclusiveGroup: true,
+                  child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
                   onTap: () {
                     if (!selected) {
@@ -71,9 +75,17 @@ class LuxurySegmentedToggle<T> extends StatelessWidget {
                             ? (item.selectedColor ?? const Color(0xFF121316))
                             : const Color(0xFF64646A),
                       ),
-                      child: Text(item.label),
+                      // Large font scales shrink the label instead of wrapping/clipping.
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(item.label, maxLines: 1, softWrap: false),
+                        ),
+                      ),
                     ),
                   ),
+                ),
                 ),
               );
             }).toList(),

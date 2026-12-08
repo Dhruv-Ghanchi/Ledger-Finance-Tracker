@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/utils/snackbar_utils.dart';
+import '../../core/widgets/luxury_sheet.dart';
 import '../../core/network/api_client.dart';
 import '../../core/providers/auth_provider.dart';
 import '../../core/utils/app_fonts.dart';
@@ -24,6 +26,14 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
   bool _busy = false;
   bool _redeeming = false;
   bool _deleting = false;
+  late String _savedName;
+  late String _savedPhone;
+  String? _savedPicture;
+
+  bool get _isDirty =>
+      _nameController.text.trim() != _savedName.trim() ||
+      _phoneController.text.trim() != _savedPhone.trim() ||
+      _profilePicture != _savedPicture;
 
   @override
   void initState() {
@@ -35,9 +45,19 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
     String initialPhone = user?['phone'] ?? '';
     _profilePicture = user?['profile_picture'] ?? fbUser?.photoURL;
 
+    _savedName = initialName;
+    _savedPhone = initialPhone;
+    _savedPicture = _profilePicture;
     _nameController = TextEditingController(text: initialName);
     _phoneController = TextEditingController(text: initialPhone);
     _emailController = TextEditingController(text: fbUser?.email ?? user?['email'] ?? '');
+    // Rebuild so the back-button guard knows about unsaved edits.
+    _nameController.addListener(_onEdited);
+    _phoneController.addListener(_onEdited);
+  }
+
+  void _onEdited() {
+    if (mounted) setState(() {});
   }
 
   @override
@@ -59,11 +79,7 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
           );
       if (dbUser == null) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Could not verify the promo code. Check your connection and try again.'),
-            ),
-          );
+          showErrorSnackbar(context, 'Could not verify the promo code. Check your connection and try again.');
         }
         return;
       }
@@ -75,7 +91,7 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
         _ => "That code isn't valid.",
       };
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+        showInfoSnackbar(context, message);
       }
       if (status == 'applied') _promoController.clear();
     } finally {
@@ -96,9 +112,12 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
       // Refresh the synced user doc so the profile changes stick.
       await ref.read(authProvider.notifier).syncWithBackend();
 
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Profile updated')));
+      _savedName = _nameController.text;
+      _savedPhone = _phoneController.text;
+      _savedPicture = _profilePicture;
+      if (mounted) showSuccessSnackbar(context, 'Profile updated');
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(apiErrorMessage(e, fallback: 'Failed to update profile'))));
+      if (mounted) showErrorSnackbar(context, apiErrorMessage(e, fallback: 'Failed to update profile'));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -131,16 +150,12 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
       final dio = ref.read(apiClientProvider);
       await dio.delete('/users/me');
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Your account and all data have been deleted')),
-        );
+        showSuccessSnackbar(context, 'Your account and all data have been deleted');
       }
       await ref.read(authProvider.notifier).logout();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(apiErrorMessage(e, fallback: 'Failed to delete account. Please try again or contact support.'))),
-        );
+        showErrorSnackbar(context, apiErrorMessage(e, fallback: 'Failed to delete account. Please try again or contact support.'));
       }
     } finally {
       if (mounted) setState(() => _deleting = false);
@@ -160,7 +175,7 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
       if (bytes == null) return;
 
       if (file.size > 2 * 1024 * 1024) {
-        if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Image must be smaller than 2MB')));
+        if (mounted) showErrorSnackbar(context, 'Image must be smaller than 2MB');
         return;
       }
 
@@ -171,7 +186,7 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
         _profilePicture = 'data:$mime;base64,${base64Encode(bytes)}';
       });
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Could not pick an image. Please try again.')));
+      if (mounted) showErrorSnackbar(context, 'Could not pick an image. Please try again.');
     }
   }
 
@@ -194,7 +209,19 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
     final hasPremium = hasPremiumAccess(dbUser);
     final avatarImage = _avatarImage();
 
-    return Scaffold(
+    // Leaving with unsaved name/phone/photo edits asks first.
+    return PopScope(
+      canPop: !_isDirty || _deleting,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop) return;
+        if (await confirmDiscardChanges(context) && context.mounted) {
+          _savedName = _nameController.text;
+          _savedPhone = _phoneController.text;
+          _savedPicture = _profilePicture;
+          Navigator.of(context).pop();
+        }
+      },
+      child: Scaffold(
       appBar: AppBar(
         title: const Text('Profile Settings', style: TextStyle(fontFamily: AppFonts.display, fontWeight: FontWeight.bold)),
         backgroundColor: theme.colorScheme.surface,
@@ -221,9 +248,16 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
                           )
                         : null,
                   ),
-                  GestureDetector(
+                  Semantics(
+                    button: true,
+                    label: 'Change profile picture',
+                    child: InkWell(
                     onTap: _pickImage,
+                    customBorder: const CircleBorder(),
                     child: Container(
+                      constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                      alignment: Alignment.center,
+                      child: Container(
                       padding: const EdgeInsets.all(8),
                       decoration: BoxDecoration(
                         color: theme.colorScheme.primary,
@@ -232,6 +266,8 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
                       ),
                       child: const Icon(Icons.camera_alt, color: Colors.white, size: 16),
                     ),
+                    ),
+                  ),
                   ),
                 ],
               ),
@@ -390,6 +426,7 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
           ],
         ),
       ),
+    ),
     );
   }
 

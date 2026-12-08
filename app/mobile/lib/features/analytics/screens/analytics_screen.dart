@@ -20,7 +20,10 @@ class AnalyticsScreen extends ConsumerStatefulWidget {
 
 class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
   int _selectedMonth = DateTime.now().month;
-  final int _selectedYear = DateTime.now().year;
+  // Financial year being viewed (Apr..Mar). The calendar year of the selected
+  // month follows from it, so Jan-Mar land in the FY's second year.
+  int _fyStart = currentFYStart();
+  int get _selectedYear => _selectedMonth >= 4 ? _fyStart : _fyStart + 1;
 
   int _touchedBarGroupIndex = -1;
   int _touchedPieIndex = -1;
@@ -34,7 +37,7 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
     final isPersonal = workspace == WorkspaceScope.personal;
     final accentColor = isPersonal ? const Color(0xFF0F52BA) : const Color(0xFFF59E0B);
     final theme = Theme.of(context);
-    final fyStart = currentFYStart();
+    final fyStart = _fyStart;
 
     final monthlyAsync = ref.watch(monthlySummaryProvider((year: _selectedYear, month: _selectedMonth)));
     final yearlyAsync = ref.watch(yearlySummaryProvider(fyStart));
@@ -58,70 +61,104 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
               showModalBottomSheet(
                 context: context,
                 backgroundColor: Colors.transparent,
-                builder: (context) => Container(
-                  height: 350,
-                  decoration: const BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-                  ),
-                  child: Column(
-                    children: [
-                      const SizedBox(height: 16),
-                      Container(
-                        width: 40,
-                        height: 4,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFE2E2E5),
-                          borderRadius: BorderRadius.circular(2),
-                        ),
+                builder: (context) {
+                  var sheetFy = _fyStart;
+                  return StatefulBuilder(
+                    builder: (context, setSheet) => Container(
+                      height: 440,
+                      decoration: const BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
                       ),
-                      const SizedBox(height: 24),
-                      const Text('Select Month', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-                      const SizedBox(height: 16),
-                      Expanded(
-                        child: GridView.builder(
-                          padding: const EdgeInsets.symmetric(horizontal: 24),
-                          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                            crossAxisCount: 3,
-                            childAspectRatio: 2.5,
-                            crossAxisSpacing: 12,
-                            mainAxisSpacing: 12,
+                      child: Column(
+                        children: [
+                          const SizedBox(height: 16),
+                          Container(
+                            width: 40,
+                            height: 4,
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFE2E2E5),
+                              borderRadius: BorderRadius.circular(2),
+                            ),
                           ),
-                          itemCount: 12,
-                          itemBuilder: (context, index) {
-                            final monthNum = index + 1;
-                            final isSelected = monthNum == _selectedMonth;
-                            return InkWell(
-                              onTap: () {
-                                AppHaptics.tap(context);
-                                setState(() {
-                                  _selectedMonth = monthNum;
-                                  _touchedPieIndex = -1;
-                                  _touchedDailySpotIndex = -1;
-                                });
-                                Navigator.pop(context);
-                              },
-                              child: Container(
-                                alignment: Alignment.center,
-                                decoration: BoxDecoration(
-                                  color: isSelected ? const Color(0xFF121316) : const Color(0xFFF4F4F5),
-                                  borderRadius: BorderRadius.circular(12),
-                                ),
-                                child: Text(
-                                  DateFormat('MMM').format(DateTime(2024, monthNum)),
-                                  style: TextStyle(
-                                    fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-                                    color: isSelected ? Colors.white : const Color(0xFF18181B),
+                          const SizedBox(height: 24),
+                          const Text('Select Month', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                          const SizedBox(height: 12),
+                          SizedBox(
+                            height: 48,
+                            child: ListView(
+                              scrollDirection: Axis.horizontal,
+                              padding: const EdgeInsets.symmetric(horizontal: 24),
+                              children: [
+                                for (final fy in recentFYs())
+                                  Padding(
+                                    padding: const EdgeInsets.only(right: 8),
+                                    child: ChoiceChip(
+                                      label: Text(fyLabel(fy)),
+                                      selected: fy == sheetFy,
+                                      onSelected: (_) {
+                                        AppHaptics.tap(context);
+                                        setSheet(() => sheetFy = fy);
+                                      },
+                                    ),
                                   ),
-                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          Expanded(
+                            child: GridView.builder(
+                              padding: const EdgeInsets.symmetric(horizontal: 24),
+                              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                                crossAxisCount: 3,
+                                childAspectRatio: 2.5,
+                                crossAxisSpacing: 12,
+                                mainAxisSpacing: 12,
                               ),
-                            );
-                          },
-                        ),
+                              itemCount: 12,
+                              itemBuilder: (context, index) {
+                                final m = fyMonths(sheetFy)[index];
+                                final isSelected = sheetFy == _fyStart && m.month == _selectedMonth;
+                                return Semantics(
+                                  button: true,
+                                  selected: isSelected,
+                                  child: InkWell(
+                                    borderRadius: BorderRadius.circular(12),
+                                    onTap: () {
+                                      AppHaptics.tap(context);
+                                      setState(() {
+                                        _fyStart = sheetFy;
+                                        _selectedMonth = m.month;
+                                        _touchedPieIndex = -1;
+                                        _touchedDailySpotIndex = -1;
+                                        _touchedBarGroupIndex = -1;
+                                      });
+                                      Navigator.pop(context);
+                                    },
+                                    child: Container(
+                                      alignment: Alignment.center,
+                                      decoration: BoxDecoration(
+                                        color: isSelected ? const Color(0xFF121316) : const Color(0xFFF4F4F5),
+                                        borderRadius: BorderRadius.circular(12),
+                                      ),
+                                      child: Text(
+                                        DateFormat("MMM ''yy").format(DateTime(m.year, m.month)),
+                                        style: TextStyle(
+                                          fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                                          color: isSelected ? Colors.white : const Color(0xFF18181B),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
-                ),
+                    ),
+                  );
+                },
               );
             },
             borderRadius: BorderRadius.circular(8),
@@ -130,7 +167,7 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
               child: Row(
                 children: [
                   Text(
-                    DateFormat('MMM').format(DateTime(2024, _selectedMonth)),
+                    DateFormat("MMM ''yy").format(DateTime(_selectedYear, _selectedMonth)),
                     style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
                   ),
                   const Icon(Icons.arrow_drop_down, color: Color(0xFF64646A)),
@@ -191,7 +228,7 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
     bool isPersonal,
   ) {
     final reduced = AppMotion.reduced(context);
-    final fyStart = currentFYStart();
+    final fyStart = _fyStart;
     final fyMonthList = fyMonths(fyStart);
     final fyIdx = fyMonthList.indexWhere((m) => m.year == _selectedYear && m.month == _selectedMonth);
     final fyProgress = fyIdx >= 0 ? (fyIdx + 1) / 12.0 : 1.0;
@@ -234,7 +271,7 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
             ),
             BarChartRodData(
               toY: exp,
-              color: const Color(0xFFEF4444).withValues(alpha: rodAlpha),
+              color: const Color(0xFFDC2626).withValues(alpha: rodAlpha),
               width: isTouched ? 11 : 8,
               borderRadius: const BorderRadius.only(topLeft: Radius.circular(2), topRight: Radius.circular(2)),
             ),

@@ -1,5 +1,7 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/utils/snackbar_utils.dart';
 import '../../core/config/app_config.dart';
 import '../../core/network/api_client.dart';
 import '../../core/providers/auth_provider.dart';
@@ -17,6 +19,7 @@ class PremiumUpgradeSheet extends ConsumerStatefulWidget {
 class _PremiumUpgradeSheetState extends ConsumerState<PremiumUpgradeSheet> {
   String? _loadingPlan;
   late Razorpay _razorpay;
+  String? _pendingSubscriptionId;
 
   @override
   void initState() {
@@ -41,12 +44,20 @@ class _PremiumUpgradeSheetState extends ConsumerState<PremiumUpgradeSheet> {
       // 1. Initiate Subscription on backend
       final res = await dio.post('/payments/subscribe', data: {'plan': planType});
       final subId = res.data['subscription_id'];
+      _pendingSubscriptionId = subId as String?;
+      // The server sends its own key so a build can never run in a different
+      // Razorpay mode (test vs live) than the API it talks to.
+      final serverKey = res.data['key_id'] as String?;
+      final key = (serverKey != null && serverKey.isNotEmpty) ? serverKey : AppConfig.razorpayKeyId;
+      if (key.isEmpty) {
+        throw StateError('Payments are not configured');
+      }
       
       // 2. Open Razorpay Checkout
       final user = ref.read(authProvider).firebaseUser;
       
       var options = {
-        'key': AppConfig.razorpayKeyId,
+        'key': key,
         'subscription_id': subId,
         'name': 'Ledger AI',
         'description': 'Ledger Premium $planType Subscription',
@@ -60,7 +71,12 @@ class _PremiumUpgradeSheetState extends ConsumerState<PremiumUpgradeSheet> {
 
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Could not initiate payment. Try again.')));
+        String message = 'Could not initiate payment. Try again.';
+        if (e is DioException) {
+          final detail = e.response?.data is Map ? e.response?.data['detail'] : null;
+          if (detail is String && detail.isNotEmpty) message = detail;
+        }
+        showErrorSnackbar(context, message);
         setState(() => _loadingPlan = null);
       }
     }
@@ -69,6 +85,16 @@ class _PremiumUpgradeSheetState extends ConsumerState<PremiumUpgradeSheet> {
   void _handlePaymentSuccess(PaymentSuccessResponse response) async {
     try {
       final requestedPlan = _loadingPlan;
+      // Ask the server to confirm with Razorpay now (signature + fetch from
+      // Razorpay). The app never grants access itself; if this call fails the
+      // webhook still activates the plan.
+      try {
+        await ref.read(apiClientProvider).post('/payments/verify', data: {
+          'razorpay_payment_id': response.paymentId,
+          'razorpay_subscription_id': response.data?['razorpay_subscription_id'] ?? _pendingSubscriptionId,
+          'razorpay_signature': response.signature,
+        });
+      } catch (_) {}
       final updatedUser =
           await ref.read(authProvider.notifier).syncWithBackend();
       final hasConfirmedAccess = updatedUser?['plan'] == requestedPlan &&
@@ -76,21 +102,15 @@ class _PremiumUpgradeSheetState extends ConsumerState<PremiumUpgradeSheet> {
 
       if (mounted) {
         setState(() => _loadingPlan = null);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              hasConfirmedAccess
+        showSuccessSnackbar(context, hasConfirmedAccess
                   ? 'Subscription confirmed. Premium access is active.'
-                  : 'Payment received. Premium access will start after Razorpay confirms it.',
-            ),
-          ),
-        );
+                  : 'Payment received. Premium access will start after Razorpay confirms it.');
         Navigator.pop(context);
       }
     } catch (e) {
       if (mounted) {
         setState(() => _loadingPlan = null);
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Payment succeeded but failed to sync user. Please restart app.')));
+        showErrorSnackbar(context, 'Payment succeeded but failed to sync user. Please restart app.');
         Navigator.pop(context);
       }
     }
@@ -99,14 +119,14 @@ class _PremiumUpgradeSheetState extends ConsumerState<PremiumUpgradeSheet> {
   void _handlePaymentError(PaymentFailureResponse response) {
     if (mounted) {
       setState(() => _loadingPlan = null);
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Payment failed: ${response.message ?? 'Unknown error'}')));
+      showErrorSnackbar(context, 'Payment failed: ${response.message ?? 'Unknown error'}');
     }
   }
 
   void _handleExternalWallet(ExternalWalletResponse response) {
     if (mounted) {
       setState(() => _loadingPlan = null);
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('External Wallet Selected: ${response.walletName}')));
+      showInfoSnackbar(context, 'External Wallet Selected: ${response.walletName}');
     }
   }
 

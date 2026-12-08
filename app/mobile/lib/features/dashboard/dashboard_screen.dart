@@ -6,6 +6,7 @@ import '../analytics/screens/analytics_screen.dart';
 import '../activity/screens/activity_screen.dart';
 import '../more/screens/more_hub_screen.dart';
 import 'widgets/action_choice_sheet.dart';
+import '../entries/add_entry_sheet.dart';
 import '../../core/providers/dashboard_tab_provider.dart';
 import '../../core/utils/motion.dart';
 
@@ -83,6 +84,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     return Semantics(
       button: true,
       label: 'Add entry or IOU',
+      hint: 'Long press to add an entry directly',
+      onLongPressHint: 'Add entry',
       child: Material(
         color: Colors.transparent,
         shape: const CircleBorder(),
@@ -99,6 +102,16 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
             ).whenComplete(() {
               if (mounted) setState(() => _actionSheetOpen = false);
             });
+          },
+          // Shortcut: long-press skips the choice sheet and opens Add Entry.
+          onLongPress: () {
+            AppHaptics.confirm(context);
+            showModalBottomSheet(
+              context: context,
+              isScrollControlled: true,
+              backgroundColor: Colors.transparent,
+              builder: (ctx) => const AddEntrySheet(),
+            );
           },
           child: Container(
             width: 56,
@@ -194,18 +207,22 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     );
   }
 
+  // Tabs stay alive once visited, so switching back keeps scroll position,
+  // search text and filters instead of rebuilding the screen. Unvisited tabs
+  // aren't built until first opened.
+  final Set<int> _visited = {0};
+  static const _tabs = <Widget>[HomeScreen(), AnalyticsScreen(), ActivityScreen(), MoreHubScreen()];
+
   Widget _buildBody(int currentIndex) {
-    switch (currentIndex) {
-      case 0:
-        return const HomeScreen();
-      case 1:
-        return const AnalyticsScreen();
-      case 2:
-        return const ActivityScreen();
-      case 3:
-        return const MoreHubScreen();
-      default:
-        return const HomeScreen();
-    }
+    final index = (currentIndex >= 0 && currentIndex < _tabs.length) ? currentIndex : 0;
+    _visited.add(index);
+    return IndexedStack(
+      index: index,
+      children: [
+        for (var i = 0; i < _tabs.length; i++)
+          _visited.contains(i) ? TickerMode(enabled: i == index, child: _tabs[i]) : const SizedBox.shrink(),
+      ],
+    );
   }
+
 }

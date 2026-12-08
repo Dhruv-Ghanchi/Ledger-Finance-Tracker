@@ -59,7 +59,7 @@ class _SettleDebtSheetState extends ConsumerState<SettleDebtSheet> {
   @override
   Widget build(BuildContext context) {
     final categoriesAsync = ref.watch(categoriesProvider);
-    final amtColor = _isCollect ? const Color(0xFF10B981) : const Color(0xFFEF4444);
+    final amtColor = _isCollect ? const Color(0xFF059669) : const Color(0xFFDC2626);
     final isFreeUser = !hasPremiumAccess(ref.read(authProvider).dbUser);
 
     return LuxuryBottomSheet(
