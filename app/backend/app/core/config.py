@@ -16,6 +16,10 @@ class Settings:
     
     FIREBASE_CREDENTIALS = os.environ.get("FIREBASE_CREDENTIALS") # Should be a path to JSON or JSON string
     
+    # Email/password accounts must verify their address before using the app.
+    # Google sign-ins are verified by Google. Set to "false" only for local demos.
+    REQUIRE_EMAIL_VERIFICATION = os.environ.get("REQUIRE_EMAIL_VERIFICATION", "true").lower() != "false"
+
     RAZORPAY_KEY_ID = os.environ.get("RAZORPAY_KEY_ID", "")
     RAZORPAY_KEY_SECRET = os.environ.get("RAZORPAY_KEY_SECRET", "")
     RAZORPAY_WEBHOOK_SECRET = os.environ.get("RAZORPAY_WEBHOOK_SECRET", "")

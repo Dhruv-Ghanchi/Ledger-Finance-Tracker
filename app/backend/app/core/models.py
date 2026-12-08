@@ -39,6 +39,8 @@ class UserRecord(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     last_active: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # Set when the 14-day "your account will be deleted" email was sent.
+    inactivity_warned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     plan: Mapped[str] = mapped_column(String(40), default="trial")
     subscription_status: Mapped[str] = mapped_column(String(40), default="trial")
     trial_start: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

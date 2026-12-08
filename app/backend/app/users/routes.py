@@ -6,7 +6,7 @@ from datetime import datetime, timezone, timedelta
 from sqlalchemy import delete, func, select, update as sql_update
 from sqlalchemy.ext.asyncio import AsyncSession
 from firebase_admin import auth as firebase_auth
-from app.auth.firebase import get_current_user, CurrentUser
+from app.auth.firebase import get_current_user, CurrentUser, require_verified_email
 from app.core.db import db
 from app.core.models import (
     CategoryRecord,
@@ -256,7 +256,7 @@ async def delete_account(current_user: CurrentUser = Depends(get_current_user)):
 
 
 @router.put("/profile")
-async def update_profile(body: SyncRequest, current_user: CurrentUser = Depends(get_current_user)):
+async def update_profile(body: SyncRequest, current_user: CurrentUser = Depends(require_verified_email)):
     async with db.session() as session:
         user = await session.scalar(
             select(UserRecord).where(UserRecord.firebase_uid == current_user.firebase_uid)

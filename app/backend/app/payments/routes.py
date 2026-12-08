@@ -4,14 +4,14 @@ from razorpay.errors import SignatureVerificationError
 from fastapi import APIRouter, Depends, HTTPException, Request, Header
 from pydantic import BaseModel
 from typing import Any, Callable, Literal, Optional
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import uuid
 import json
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from app.core.config import settings
-from app.auth.firebase import get_current_user, CurrentUser
+from app.auth.firebase import CurrentUser, require_verified_email
 from app.core.db import db
 from app.core.models import PaymentRecord, SubscriptionRecord, UserRecord, row_to_dict
 import logging
@@ -99,11 +99,76 @@ async def record_payment(session, payment_doc: dict) -> None:
                 setattr(existing, key, value)
 
 
+def _ts(value) -> Optional[datetime]:
+    return datetime.fromtimestamp(value, tz=timezone.utc) if value else None
+
+
+def _aware(dt: Optional[datetime]) -> Optional[datetime]:
+    if dt is not None and dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
+# Razorpay statuses after which a subscription can no longer charge.
+TERMINAL_STATUSES = ("cancelled", "halted", "completed", "expired")
+# Statuses that mean a checkout was paid / a mandate is set up.
+LIVE_STATUSES = ("authenticated", "active", "pending")
+
+
+async def _is_latest_subscription(session, subscription: SubscriptionRecord) -> bool:
+    latest = await session.scalar(
+        select(SubscriptionRecord)
+        .where(SubscriptionRecord.user_id == subscription.user_id)
+        .order_by(SubscriptionRecord.created_at.desc())
+        .limit(1)
+    )
+    return latest is None or latest.id == subscription.id
+
+
+async def apply_subscription_state(session, subscription: SubscriptionRecord, sub_data: dict, event: Optional[str] = None) -> None:
+    """Copy a Razorpay subscription entity onto our records.
+
+    Only Razorpay data (from a signed webhook or fetched with our secret key)
+    ever reaches here, so access is granted only for confirmed payments.
+    """
+    status = sub_data.get("status")
+    start, end = _ts(sub_data.get("current_start")), _ts(sub_data.get("current_end"))
+    subscription.status = status
+    if start:
+        subscription.start_date = start
+    if end:
+        subscription.expiry_date = end
+
+    user = await session.get(UserRecord, subscription.user_id)
+    if not user:
+        return
+    current_expiry = _aware(user.subscription_expiry)
+    if status == "active" and end:
+        user.plan = subscription.plan or "monthly"
+        user.subscription_status = "active"
+        # Webhooks can arrive late or out of order: never shorten paid time.
+        if current_expiry is None or end > current_expiry:
+            user.subscription_expiry = end
+    elif status in TERMINAL_STATUSES or event in (
+        "subscription.cancelled", "subscription.halted", "subscription.completed"
+    ):
+        # A cancel/halt for an older subscription must not cut off a newer one
+        # the user has since bought.
+        if not await _is_latest_subscription(session, subscription):
+            return
+        user.subscription_status = status
+        if status == "halted":
+            # Renewal failed after all retries: no payment, no access.
+            user.subscription_expiry = min(filter(None, [current_expiry, datetime.now(timezone.utc)]))
+        elif end and (current_expiry is None or end > current_expiry):
+            user.subscription_expiry = end
+
+
 class CreateSubscriptionRequest(BaseModel):
     plan: Literal["monthly", "yearly"]
 
 @router.post("/subscribe")
-async def create_subscription(body: CreateSubscriptionRequest, current_user: CurrentUser = Depends(get_current_user)):
+async def create_subscription(body: CreateSubscriptionRequest, current_user: CurrentUser = Depends(require_verified_email)):
     async with db.session() as session:
         user = await session.scalar(
             select(UserRecord).where(UserRecord.firebase_uid == current_user.firebase_uid)
@@ -117,8 +182,22 @@ async def create_subscription(body: CreateSubscriptionRequest, current_user: Cur
     expiry = user.subscription_expiry
     if expiry is not None and expiry.tzinfo is None:
         expiry = expiry.replace(tzinfo=timezone.utc)
-    if user.subscription_status == "active" and expiry and expiry > datetime.now(timezone.utc):
+    now = datetime.now(timezone.utc)
+    if user.subscription_status == "active" and expiry and expiry > now:
         raise HTTPException(status_code=409, detail="You already have an active subscription")
+    async with db.session() as session:
+        latest = await session.scalar(
+            select(SubscriptionRecord)
+            .where(SubscriptionRecord.user_id == current_user.firebase_uid)
+            .order_by(SubscriptionRecord.created_at.desc())
+            .limit(1)
+        )
+    if latest and latest.status in LIVE_STATUSES:
+        # Paid but not yet confirmed by Razorpay: a second checkout would bill twice.
+        raise HTTPException(
+            status_code=409,
+            detail="Your last payment is still being confirmed. Please wait a minute and refresh.",
+        )
 
     plan_id =settings.RAZORPAY_PLAN_MONTHLY if body.plan == "monthly" else settings.RAZORPAY_PLAN_YEARLY
     if not plan_id:
@@ -149,16 +228,17 @@ async def create_subscription(body: CreateSubscriptionRequest, current_user: Cur
             user_record.razorpay_customer_id = customer_id
             await session.commit()
 
-    sub = await _gateway_call(
-        "subscription creation",
-        client.subscription.create,
-        {
-            "plan_id": plan_id,
-            "customer_id": customer_id,
-            "total_count": 120,
-            "notes": {"firebase_uid": current_user.firebase_uid}
-        },
-    )
+    sub_request = {
+        "plan_id": plan_id,
+        "customer_id": customer_id,
+        # Ten years of renewals either way (Razorpay requires a finite count).
+        "total_count": 120 if body.plan == "monthly" else 10,
+        "notes": {"firebase_uid": current_user.firebase_uid, "plan": body.plan},
+    }
+    if user.subscription_status == "cancelled" and expiry and expiry > now + timedelta(minutes=5):
+        # Still inside a paid period: start billing when it ends, not today.
+        sub_request["start_at"] = int(expiry.timestamp())
+    sub = await _gateway_call("subscription creation", client.subscription.create, sub_request)
     subscription_id = sub.get("id")
     if not subscription_id:
         raise HTTPException(status_code=502, detail="Payment provider returned an invalid subscription")
@@ -176,10 +256,63 @@ async def create_subscription(body: CreateSubscriptionRequest, current_user: Cur
         )
         await session.commit()
 
-    return {"subscription_id": subscription_id}
+    # The client opens checkout with the key we hand it, so web/mobile can never
+    # be built against a different Razorpay mode (test vs live) than the server.
+    return {"subscription_id": subscription_id, "key_id": settings.RAZORPAY_KEY_ID}
+
+
+class VerifyPaymentRequest(BaseModel):
+    razorpay_payment_id: str
+    razorpay_subscription_id: str
+    razorpay_signature: str
+
+
+@router.post("/verify")
+async def verify_payment(body: VerifyPaymentRequest, current_user: CurrentUser = Depends(require_verified_email)):
+    """Called by the app right after checkout so access starts without waiting
+    for the webhook. Checks Razorpay's checkout signature, then fetches the
+    subscription from Razorpay itself: nothing the client sends is trusted
+    for the plan, status or dates.
+    """
+    client = get_rzp_client()
+    if not client:
+        raise HTTPException(status_code=503, detail="Payment processing is not configured")
+    try:
+        client.utility.verify_subscription_payment_signature({
+            "razorpay_payment_id": body.razorpay_payment_id,
+            "razorpay_subscription_id": body.razorpay_subscription_id,
+            "razorpay_signature": body.razorpay_signature,
+        })
+    except SignatureVerificationError as exc:
+        raise HTTPException(status_code=400, detail="Payment could not be verified") from exc
+
+    async with db.session() as session:
+        subscription = await session.scalar(
+            select(SubscriptionRecord).where(
+                SubscriptionRecord.razorpay_subscription_id == body.razorpay_subscription_id,
+                SubscriptionRecord.user_id == current_user.firebase_uid,
+            )
+        )
+    if not subscription:
+        raise HTTPException(status_code=404, detail="Subscription not found")
+
+    sub_data = await _gateway_call(
+        "subscription fetch", client.subscription.fetch, body.razorpay_subscription_id
+    )
+    async with db.session() as session:
+        subscription = await session.get(SubscriptionRecord, subscription.id)
+        await apply_subscription_state(session, subscription, sub_data)
+        await session.commit()
+        user = await session.get(UserRecord, current_user.firebase_uid)
+        return {
+            "status": sub_data.get("status"),
+            "active": sub_data.get("status") == "active",
+            "plan": user.plan if user else None,
+            "subscription_expiry": user.subscription_expiry.isoformat() if user and user.subscription_expiry else None,
+        }
 
 @router.get("/subscription")
-async def get_subscription(current_user: CurrentUser = Depends(get_current_user)):
+async def get_subscription(current_user: CurrentUser = Depends(require_verified_email)):
     async with db.session() as session:
         sub = await session.scalar(
             select(SubscriptionRecord)
@@ -194,7 +327,7 @@ async def get_subscription(current_user: CurrentUser = Depends(get_current_user)
     return result
 
 @router.get("/history")
-async def get_payment_history(current_user: CurrentUser = Depends(get_current_user)):
+async def get_payment_history(current_user: CurrentUser = Depends(require_verified_email)):
     async with db.session() as session:
         payments = (
             await session.scalars(
@@ -207,7 +340,7 @@ async def get_payment_history(current_user: CurrentUser = Depends(get_current_us
     return [row_to_dict(payment) for payment in payments]
 
 @router.post("/cancel")
-async def cancel_subscription(current_user: CurrentUser = Depends(get_current_user)):
+async def cancel_subscription(current_user: CurrentUser = Depends(require_verified_email)):
     async with db.session() as session:
         user = await session.scalar(
             select(UserRecord).where(UserRecord.firebase_uid == current_user.firebase_uid)
@@ -218,8 +351,12 @@ async def cancel_subscription(current_user: CurrentUser = Depends(get_current_us
     async with db.session() as session:
         sub = await session.scalar(
             select(SubscriptionRecord)
-            .where(SubscriptionRecord.user_id == current_user.firebase_uid)
+            .where(
+                SubscriptionRecord.user_id == current_user.firebase_uid,
+                SubscriptionRecord.status.in_(LIVE_STATUSES),
+            )
             .order_by(SubscriptionRecord.created_at.desc())
+            .limit(1)
         )
     if not sub or not sub.razorpay_subscription_id:
         raise HTTPException(status_code=400, detail="No active subscription found")
@@ -303,22 +440,6 @@ async def razorpay_webhook(request: Request, x_razorpay_signature: str = Header(
                 logger.warning("Ignoring Razorpay event for unknown subscription %s", sub_id)
                 return {"status": "ok"}
 
-            start = (
-                datetime.fromtimestamp(sub_data["current_start"], tz=timezone.utc)
-                if sub_data.get("current_start")
-                else None
-            )
-            end = (
-                datetime.fromtimestamp(sub_data["current_end"], tz=timezone.utc)
-                if sub_data.get("current_end")
-                else None
-            )
-            subscription.status = status
-            if start:
-                subscription.start_date = start
-            if end:
-                subscription.expiry_date = end
-
             uid = subscription.user_id
             plan = subscription.plan or "monthly"
             # Razorpay puts the charge in payload.payment.entity; the subscription
@@ -340,20 +461,7 @@ async def razorpay_webhook(request: Request, x_razorpay_signature: str = Header(
                     },
                 )
 
-            user = await session.get(UserRecord, uid)
-            if user:
-                if status == "active" and end:
-                    user.plan = plan
-                    user.subscription_status = "active"
-                    user.subscription_expiry = end
-                elif event in (
-                    "subscription.cancelled",
-                    "subscription.halted",
-                    "subscription.completed",
-                ):
-                    user.subscription_status = status
-                    if end:
-                        user.subscription_expiry = end
+            await apply_subscription_state(session, subscription, sub_data, event)
 
         elif event in ("payment.captured", "payment.failed"):
             payment_data = (payload.get("payment") or {}).get("entity") or {}

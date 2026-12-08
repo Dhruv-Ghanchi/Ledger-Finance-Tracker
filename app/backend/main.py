@@ -10,7 +10,8 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from app.core.config import settings
 from app.core.db import db
 from app.core.models import PromoCodeRecord
-from app.auth.firebase import init_firebase
+from fastapi import Depends
+from app.auth.firebase import init_firebase, require_verified_email
 from app.users.routes import router as users_router
 from app.categories.routes import router as categories_router
 from app.entries.routes import router as entries_router
@@ -56,6 +57,12 @@ def _cors_configuration(
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_firebase()
+    if settings.ENVIRONMENT == "production":
+        key = settings.RAZORPAY_KEY_ID or ""
+        if not key or not settings.RAZORPAY_WEBHOOK_SECRET:
+            logging.error("Razorpay is not fully configured: payments and renewals will not work.")
+        elif key.startswith("rzp_test_"):
+            logging.error("RAZORPAY_KEY_ID is a TEST key in production: no real money will be collected.")
     await db.connect()
     try:
         await seed_promo_codes()
@@ -129,14 +136,19 @@ async def seed_promo_codes():
                 if result.rowcount:
                     logging.info("Seeded promo code: %s", values["code"])
 
+# Feature routers need a verified email. Left open on purpose: users (sync and
+# account deletion must work before verifying; /profile checks per route),
+# payments (the Razorpay webhook has no user token; its user routes check
+# per route) and contact (public form).
+_verified = [Depends(require_verified_email)]
 app.include_router(users_router)
-app.include_router(categories_router)
-app.include_router(entries_router)
+app.include_router(categories_router, dependencies=_verified)
+app.include_router(entries_router, dependencies=_verified)
 app.include_router(payments_router)
 app.include_router(contact_router)
-app.include_router(invoices_router)
-app.include_router(chat_router)
-app.include_router(debts_router)
+app.include_router(invoices_router, dependencies=_verified)
+app.include_router(chat_router, dependencies=_verified)
+app.include_router(debts_router, dependencies=_verified)
 
 @app.get("/")
 @app.head("/")
