@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { MailCheck, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -7,12 +7,14 @@ import { useAuth } from "@/context/AuthContext";
 import { authErrorMessage } from "@/lib/authErrors";
 
 const RESEND_COOLDOWN_SECONDS = 60;
+export const POLL_MS = 3000;
 
 /** Shown instead of any signed-in page until an email/password account
- * confirms its address. Google sign-ins never see this. */
+ * confirms its address. Google sign-ins never see this. There is nothing to
+ * press: once the link in the email is opened (any device), the next check
+ * sees it and the app continues by itself. */
 export default function VerifyEmail() {
   const { currentUser, reloadCurrentUser, refreshDbUser, logout } = useAuth();
-  const [checking, setChecking] = useState(false);
   const [cooldown, setCooldown] = useState(0);
 
   useEffect(() => {
@@ -21,14 +23,40 @@ export default function VerifyEmail() {
     return () => clearTimeout(t);
   }, [cooldown]);
 
-  // Pick up a verification done in another tab when they come back.
+  // Keep the latest callbacks without restarting the poll on every render.
+  const latest = useRef({ reloadCurrentUser, refreshDbUser });
+  latest.current = { reloadCurrentUser, refreshDbUser };
+
   useEffect(() => {
-    const onFocus = () => {
-      reloadCurrentUser?.().catch(() => {});
+    let done = false;
+    let busy = false;
+    const check = async () => {
+      if (done || busy || document.visibilityState === "hidden") return;
+      busy = true;
+      try {
+        const user = await latest.current.reloadCurrentUser?.();
+        if (user?.emailVerified && !done) {
+          done = true;
+          await latest.current.refreshDbUser?.().catch(() => {});
+          toast.success("Email verified. Welcome to Ledger!");
+        }
+      } catch {
+        // Offline or rate-limited: the next tick tries again.
+      } finally {
+        busy = false;
+      }
     };
-    window.addEventListener("focus", onFocus);
-    return () => window.removeEventListener("focus", onFocus);
-  }, [reloadCurrentUser]);
+    const timer = setInterval(check, POLL_MS);
+    // Coming back from the mail tab/app: check straight away.
+    window.addEventListener("focus", check);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      done = true;
+      clearInterval(timer);
+      window.removeEventListener("focus", check);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, []);
 
   const resend = async () => {
     try {
@@ -41,23 +69,6 @@ export default function VerifyEmail() {
     }
   };
 
-  const check = async () => {
-    setChecking(true);
-    try {
-      const user = await reloadCurrentUser();
-      if (user?.emailVerified) {
-        await refreshDbUser().catch(() => {});
-        toast.success("Email verified. Welcome to Ledger!");
-      } else {
-        toast.info("Not verified yet. Open the link in the email we sent, then try again.");
-      }
-    } catch {
-      toast.error("Could not check right now. Check your connection and try again.");
-    } finally {
-      setChecking(false);
-    }
-  };
-
   return (
     <div className="min-h-screen w-full bg-background bg-grain flex items-center justify-center px-4">
       <main className="w-full max-w-[440px] text-center" aria-labelledby="verify-title">
@@ -67,15 +78,15 @@ export default function VerifyEmail() {
         <h1 id="verify-title" className="font-display text-2xl font-semibold tracking-tight mb-2">
           Verify your email
         </h1>
-        <p className="text-sm text-muted-foreground mb-8">
-          We sent a link to <span className="font-medium text-foreground">{currentUser?.email}</span>.
-          Open it to confirm this address is yours, then come back here.
+        <p className="text-sm text-muted-foreground mb-4">
+          We sent an email to <span className="font-medium text-foreground">{currentUser?.email}</span>.
+          Open the link in it and this page continues by itself.
+        </p>
+        <p className="flex items-center justify-center gap-2 text-xs text-muted-foreground mb-8" role="status" data-testid="verify-waiting">
+          <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+          Waiting for you to open the link…
         </p>
         <div className="flex flex-col gap-3">
-          <Button onClick={check} disabled={checking} data-testid="verify-check">
-            {checking ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : null}
-            I've verified my email
-          </Button>
           <Button variant="outline" onClick={resend} disabled={cooldown > 0} data-testid="verify-resend">
             {cooldown > 0 ? `Resend email (${cooldown}s)` : "Resend email"}
           </Button>

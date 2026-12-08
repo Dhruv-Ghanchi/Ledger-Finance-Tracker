@@ -55,6 +55,9 @@ export function AuthProvider({ children }) {
     const user = auth.currentUser;
     if (!user) return null;
     await user.reload();
+    // Polled every few seconds while waiting for verification: only force a
+    // fresh token (and re-render) once something actually changed.
+    if (!auth.currentUser?.emailVerified) return auth.currentUser;
     await user.getIdToken(true);
     setCurrentUser(auth.currentUser);
     setUserVersion((v) => v + 1);

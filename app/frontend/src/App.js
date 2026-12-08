@@ -15,6 +15,7 @@ import Privacy from "@/pages/Privacy";
 import Refund from "@/pages/Refund";
 import PremiumUpgradeModal from "@/components/PremiumUpgradeModal";
 import VerifyEmail from "@/pages/Auth/VerifyEmail";
+import AuthAction from "@/pages/Auth/AuthAction";
 import { needsEmailVerification } from "@/lib/firebase";
 
 function ProtectedRoute({ element }) {
@@ -43,6 +44,7 @@ function App() {
             <Routes>
               <Route path="/login" element={<Login />} />
               <Route path="/register" element={<Register />} />
+              <Route path="/auth/action" element={<AuthAction />} />
               <Route path="/profile" element={<ProtectedRoute element={<ProfileSettings />} />} />
               <Route path="/subscription" element={<ProtectedRoute element={<Subscription />} />} />
               <Route path="/terms" element={<Terms />} />

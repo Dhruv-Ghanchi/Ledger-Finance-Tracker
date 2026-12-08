@@ -1,5 +1,5 @@
 import { initializeApp } from "firebase/app";
-import { getAuth, connectAuthEmulator, GoogleAuthProvider, signInWithPopup, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, sendEmailVerification, signOut } from "firebase/auth";
+import { getAuth, connectAuthEmulator, GoogleAuthProvider, signInWithPopup, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, sendEmailVerification as fbSendEmailVerification, signOut, applyActionCode, checkActionCode, verifyPasswordResetCode, confirmPasswordReset } from "firebase/auth";
 
 const firebaseConfig = {
   apiKey: process.env.REACT_APP_FIREBASE_API_KEY,
@@ -25,9 +25,19 @@ export {
     signInWithEmailAndPassword,
     createUserWithEmailAndPassword,
     sendPasswordResetEmail,
-    sendEmailVerification,
-    signOut
+    signOut,
+    applyActionCode,
+    checkActionCode,
+    verifyPasswordResetCode,
+    confirmPasswordReset
 };
+
+// The link in the email brings the user back into the app: our /auth/action
+// page verifies it (once the Firebase template's action URL points there) and
+// Firebase's own hosted page offers "Continue" to the dashboard meanwhile.
+export function sendEmailVerification(user) {
+    return fbSendEmailVerification(user, { url: `${window.location.origin}/dashboard` });
+}
 
 // Email/password accounts must verify their address (the API answers 403
 // email_not_verified until they do). Google accounts are verified by Google.
