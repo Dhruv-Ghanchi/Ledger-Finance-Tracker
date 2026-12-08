@@ -44,7 +44,19 @@ class _CategoriesManagerSheetState extends ConsumerState<CategoriesManagerSheet>
     }
   }
 
-  Future<void> _deleteCategory(String id) async {
+  Future<void> _deleteCategory(String id, String name) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete this category?'),
+        content: Text('"$name" will no longer be offered for new entries. Existing entries keep their category.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Delete', style: TextStyle(color: Color(0xFFDC2626)))),
+        ],
+      ),
+    );
+    if (ok != true) return;
     try {
       final dio = ref.read(apiClientProvider);
       await dio.delete('/categories/$id');
@@ -113,6 +125,7 @@ class _CategoriesManagerSheetState extends ConsumerState<CategoriesManagerSheet>
               ),
               const SizedBox(width: 8),
               IconButton.filled(
+                tooltip: 'Add category',
                 onPressed: (isFreeUser || _busy) ? null : _addCategory,
                 style: IconButton.styleFrom(
                   backgroundColor: const Color(0xFF121316),
@@ -139,9 +152,9 @@ class _CategoriesManagerSheetState extends ConsumerState<CategoriesManagerSheet>
             data: (categories) {
               final Set<String> seen = {};
               final filtered = categories.where((c) {
-                if (seen.contains(c['name'])) return false;
-                seen.add(c['name']);
-                return true;
+                // "Other" is both an income and an expense preset: dedupe per type,
+                // or one of them silently disappears from the list.
+                return seen.add('${c['type']}|${(c['name'] as String).trim().toLowerCase()}');
               }).toList();
               
               final expenses = filtered.where((c) => c['type'] == 'expense').toList();
@@ -226,8 +239,9 @@ class _CategoriesManagerSheetState extends ConsumerState<CategoriesManagerSheet>
                     : isFreeUser
                         ? const SizedBox.shrink()
                         : IconButton(
+                            tooltip: 'Delete category',
                             icon: const Icon(Icons.delete_outline, size: 20, color: Color(0xFFDC2626)),
-                            onPressed: () => _deleteCategory(c['id']),
+                            onPressed: () => _deleteCategory(c['id'], c['name'] as String),
                           ),
               );
             },

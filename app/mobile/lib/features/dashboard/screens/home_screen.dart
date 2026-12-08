@@ -1,6 +1,6 @@
 import 'dart:convert';
-import 'dart:ui';
 import 'package:flutter/material.dart';
+import '../../../core/utils/formatters.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import '../../../core/providers/workspace_provider.dart';
@@ -9,7 +9,6 @@ import '../../../core/providers/auth_provider.dart';
 import '../../../core/providers/dashboard_tab_provider.dart';
 import '../../../core/utils/fy.dart';
 import '../../../core/utils/premium.dart';
-import '../widgets/action_choice_sheet.dart';
 import '../../chat/ai_chat_sheet.dart';
 import '../../../core/widgets/state_views.dart';
 import '../../settings/profile_settings_screen.dart';
@@ -63,8 +62,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     
     final fyStart = currentFYStart();
     final monthlyAsync = ref.watch(monthlySummaryProvider((year: _selectedYear, month: _selectedMonth)));
-    final entriesAsync = ref.watch(entriesProvider(fyStart));
-    final nf = NumberFormat.currency(symbol: '₹', locale: 'en_IN', decimalDigits: 0);
+    final entriesAsync = ref.watch(recentEntriesProvider(fyStart));
+    final nf = const InrFormat();
 
     final authState = ref.watch(authProvider);
     final dbUser = authState.dbUser;
@@ -181,9 +180,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         data: (monthly) {
           final workspaceData = monthly[isPersonal ? 'personal' : 'business'] ?? {'income': 0, 'expense': 0, 'net': 0};
           final net = workspaceData['net'] as num;
-          final isPositive = net >= 0;
 
-          return ListView(
+          return RefreshIndicator(
+            onRefresh: () async { bumpDataRefresh(ref); ref.invalidate(monthlySummaryProvider); ref.invalidate(recentEntriesProvider); await ref.read(monthlySummaryProvider((year: _selectedYear, month: _selectedMonth)).future); },
+            child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
             children: [
               // 1. Total Balance
@@ -230,7 +231,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                             alignment: Alignment.centerLeft,
                             children: <Widget>[
                               ...previousChildren,
-                              if (currentChild != null) currentChild,
+                              ?currentChild,
                             ],
                           );
                         },
@@ -340,9 +341,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               
               entriesAsync.when(
                 data: (entries) {
-                  final filtered = entries.where((e) => e['scope'] == workspace.id).toList();
-                  filtered.sort((a, b) => DateTime.parse(b['date']).compareTo(DateTime.parse(a['date'])));
-                  final recent = filtered.take(5).toList();
+                  final recent = entries;
                   
                   if (recent.isEmpty) {
                     return const Center(child: Padding(
@@ -375,12 +374,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 loading: () => const LoadingView(),
                 error: (err, stack) => ErrorView(
                   message: 'Could not fetch recent transactions.',
-                  onRetry: () => ref.invalidate(entriesProvider),
+                  onRetry: () => ref.invalidate(recentEntriesProvider),
                 ),
               ),
               const SizedBox(height: 100), // padding for bottom nav
             ],
-          );
+          ));
         },
         loading: () => const LoadingView(),
         error: (err, stack) => ErrorView(

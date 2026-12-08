@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'auth_provider.dart';
 
 enum WorkspaceScope {
   personal('personal', 'Personal'),
@@ -11,7 +12,8 @@ enum WorkspaceScope {
 }
 
 /// Provides the globally active workspace (Personal or Business).
-/// Defaults to Personal.
+/// Defaults to Personal, and resets to it when the signed-in user changes.
 final workspaceProvider = StateProvider<WorkspaceScope>((ref) {
+  ref.watch(authProvider.select((s) => s.firebaseUser?.uid));
   return WorkspaceScope.personal;
 });

@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
+import '../../../core/utils/formatters.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import '../../../core/network/api_client.dart';
+import '../../../core/utils/snackbar_utils.dart';
 import '../../../core/providers/data_providers.dart';
-import '../../../core/utils/app_fonts.dart';
 import '../../../core/widgets/state_views.dart';
 import '../../entries/add_debt_sheet.dart';
 import '../../entries/settle_debt_sheet.dart';
@@ -19,14 +20,30 @@ class DebtsTab extends ConsumerStatefulWidget {
 class _DebtsTabState extends ConsumerState<DebtsTab> {
   int _segmentedIndex = 0; // 0 for To Collect, 1 for To Pay
 
-  Future<void> _deleteDebt(int id) async {
+  Future<void> _deleteDebt(Map<String, dynamic> debt) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete this IOU?'),
+        content: Text('${debt['person_name']} · ${formatINR(debt['amount'] as num?)}'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: TextButton.styleFrom(foregroundColor: Colors.red),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
     try {
       final dio = ref.read(apiClientProvider);
-      await dio.delete('/debts/$id');
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('IOU deleted')));
+      await dio.delete('/debts/${debt['id']}');
+      if (mounted) showSuccessSnackbar(context, 'IOU deleted');
       bumpDataRefresh(ref);
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Failed to delete')));
+      if (mounted) showApiErrorSnackbar(context, e, fallback: 'Failed to delete');
     }
   }
 
@@ -50,9 +67,8 @@ class _DebtsTabState extends ConsumerState<DebtsTab> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final debtsAsync = ref.watch(debtsProvider);
-    final numberFormat = NumberFormat.currency(symbol: '₹', locale: 'en_IN', decimalDigits: 0);
+    final numberFormat = const InrFormat();
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -93,13 +109,16 @@ class _DebtsTabState extends ConsumerState<DebtsTab> {
               Expanded(
                 child: activeList.isEmpty
                     ? Center(child: Text(_segmentedIndex == 0 ? 'No pending collections' : 'No pending payments', style: const TextStyle(color: Colors.grey)))
-                    : ListView.builder(
+                    : RefreshIndicator(
+            onRefresh: () async { bumpDataRefresh(ref); ref.invalidate(debtsProvider); await ref.read(debtsProvider.future); },
+            child: ListView.builder(
+            physics: const AlwaysScrollableScrollPhysics(),
                         padding: const EdgeInsets.only(left: 16, right: 16, bottom: 100),
                         itemCount: activeList.length,
                         itemBuilder: (context, index) {
                           return _buildDebtCard(activeList[index], _segmentedIndex == 0, numberFormat);
                         },
-                      ),
+                      )),
               ),
             ],
           );
@@ -113,7 +132,7 @@ class _DebtsTabState extends ConsumerState<DebtsTab> {
     );
   }
 
-  Widget _buildDebtCard(Map<String, dynamic> debt, bool isCollect, NumberFormat nf) {
+  Widget _buildDebtCard(Map<String, dynamic> debt, bool isCollect, InrFormat nf) {
     final theme = Theme.of(context);
     final amtColor = isCollect ? const Color(0xFF059669) : const Color(0xFFDC2626);
     
@@ -193,7 +212,8 @@ class _DebtsTabState extends ConsumerState<DebtsTab> {
               Row(
                 children: [
                   IconButton(
-                    onPressed: () => _deleteDebt(debt['id']),
+                    onPressed: () => _deleteDebt(debt),
+                    tooltip: 'Delete IOU',
                     icon: const Icon(Icons.delete_outline, size: 20, color: Color(0xFFA1A1AA)),
                     constraints: const BoxConstraints(),
                     padding: const EdgeInsets.all(4),
@@ -201,6 +221,7 @@ class _DebtsTabState extends ConsumerState<DebtsTab> {
                   const SizedBox(width: 8),
                   IconButton(
                     onPressed: () => _showAddDebtSheet(debt),
+                    tooltip: 'Edit IOU',
                     icon: const Icon(Icons.edit_outlined, size: 20, color: Color(0xFFA1A1AA)),
                     constraints: const BoxConstraints(),
                     padding: const EdgeInsets.all(4),

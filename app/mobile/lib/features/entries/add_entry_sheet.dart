@@ -1,4 +1,4 @@
-import 'dart:ui';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -8,6 +8,7 @@ import '../../core/providers/workspace_provider.dart';
 import '../../core/widgets/luxury_sheet.dart';
 import '../../core/widgets/luxury_controls.dart';
 import '../../core/utils/snackbar_utils.dart';
+import '../../core/utils/formatters.dart';
 
 class AddEntrySheet extends ConsumerStatefulWidget {
   final Map<String, dynamic>? editingEntry;
@@ -27,13 +28,17 @@ class _AddEntrySheetState extends ConsumerState<AddEntrySheet> {
   String? selectedCategory;
   bool isBusy = false;
 
+  List<Object?> _snapshot() => [scope, type, amountController.text, noteController.text, selectedDate.toIso8601String(), selectedCategory ?? ''];
+  late final List<Object?> _initialSnapshot;
+  bool _hasUnsavedChanges() => !listEquals(_snapshot(), _initialSnapshot);
+
   @override
   void initState() {
     super.initState();
     if (widget.editingEntry != null) {
       scope = widget.editingEntry!['scope'];
       type = widget.editingEntry!['type'];
-      amountController.text = widget.editingEntry!['amount'].toString();
+      amountController.text = amountInputText(widget.editingEntry!['amount']);
       noteController.text = widget.editingEntry!['note'] ?? '';
       selectedDate = DateTime.parse(widget.editingEntry!['date']);
       selectedCategory = widget.editingEntry!['category'];
@@ -42,6 +47,7 @@ class _AddEntrySheetState extends ConsumerState<AddEntrySheet> {
       scope = globalScope == WorkspaceScope.business ? 'business' : 'personal';
       type = 'expense';
     }
+    _initialSnapshot = _snapshot();
   }
 
   Future<void> _selectDate() async {
@@ -103,12 +109,13 @@ class _AddEntrySheetState extends ConsumerState<AddEntrySheet> {
     final typeAccentColor = type == 'income' ? const Color(0xFF10B981) : const Color(0xFFEF4444);
 
     return LuxuryBottomSheet(
+      hasUnsavedChanges: _hasUnsavedChanges,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           LuxurySheetHeader(
             title: widget.editingEntry != null ? 'Edit Entry' : 'New Entry',
-            subtitle: 'Log a new transaction.',
+            subtitle: widget.editingEntry != null ? 'Update this transaction.' : 'Log a new transaction.',
           ),
           const SizedBox(height: 24),
 
@@ -128,7 +135,10 @@ class _AddEntrySheetState extends ConsumerState<AddEntrySheet> {
               LuxurySegmentItem(value: 'expense', label: 'Expense', selectedColor: const Color(0xFFEF4444)),
               LuxurySegmentItem(value: 'income', label: 'Income', selectedColor: const Color(0xFF10B981)),
             ],
-            onChanged: (val) => setState(() => type = val),
+            onChanged: (val) => setState(() {
+              if (val != type) selectedCategory = null;
+              type = val;
+            }),
           ),
           const SizedBox(height: 24),
 
@@ -207,7 +217,12 @@ class _AddEntrySheetState extends ConsumerState<AddEntrySheet> {
             ),
             child: categoriesAsync.when(
               data: (cats) {
-                final filtered = cats.where((c) => c['type'] == type && c['scope'] == scope).toList();
+                final filtered = cats.where((c) => c['type'] == type).toList();
+                // Keep an entry's current category selectable even if it was deleted or
+                // came from import/chat, otherwise DropdownButton asserts on a missing value.
+                if (selectedCategory != null && !filtered.any((c) => c['name'] == selectedCategory)) {
+                  filtered.insert(0, {'name': selectedCategory, 'type': type});
+                }
                 return DropdownButtonHideUnderline(
                   child: DropdownButton<String>(
                     value: selectedCategory,
@@ -227,7 +242,7 @@ class _AddEntrySheetState extends ConsumerState<AddEntrySheet> {
                 );
               },
               loading: () => const Padding(padding: EdgeInsets.all(12), child: Text('Loading categories...')),
-              error: (_, __) => const Padding(padding: EdgeInsets.all(12), child: Text('Error loading categories')),
+              error: (_, _) => const Padding(padding: EdgeInsets.all(12), child: Text('Error loading categories')),
             ),
           ),
           const SizedBox(height: 16),

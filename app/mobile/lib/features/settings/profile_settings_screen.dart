@@ -54,9 +54,20 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
     if (code.isEmpty) return;
     setState(() => _redeeming = true);
     try {
-      await ref.read(authProvider.notifier).syncWithBackend(promoCode: code);
-      final dbUser = ref.read(authProvider).dbUser;
-      final status = dbUser?['promo_status'];
+      final dbUser = await ref.read(authProvider.notifier).syncWithBackend(
+            promoCode: code,
+          );
+      if (dbUser == null) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Could not verify the promo code. Check your connection and try again.'),
+            ),
+          );
+        }
+        return;
+      }
+      final status = dbUser['promo_status'];
       final message = switch (status) {
         'applied' => 'Promo code applied!',
         'exhausted' => 'This offer has ended.',

@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -19,6 +21,13 @@ Future<void> main() async {
   await Firebase.initializeApp(
     options: DefaultFirebaseOptions.currentPlatform,
   );
+
+  // Local sandbox only: --dart-define=FIREBASE_AUTH_EMULATOR=10.0.2.2:9099. Never set for release.
+  const authEmulator = String.fromEnvironment('FIREBASE_AUTH_EMULATOR');
+  if (authEmulator.isNotEmpty) {
+    final parts = authEmulator.split(':');
+    await FirebaseAuth.instance.useAuthEmulator(parts[0], int.parse(parts[1]));
+  }
 
   runApp(const ExpenseTrackerApp());
 }
@@ -84,6 +93,12 @@ class _RootState extends ConsumerState<_Root> {
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light,
       routerConfig: router,
+      // The app is light-only, but the launch theme is dark: without this the
+      // status-bar icons stay white and vanish against the light screens.
+      builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
+        value: SystemUiOverlayStyle.dark.copyWith(statusBarColor: Colors.transparent),
+        child: child ?? const SizedBox.shrink(),
+      ),
     );
   }
 }

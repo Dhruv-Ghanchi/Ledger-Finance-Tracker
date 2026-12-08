@@ -1,3 +1,5 @@
+import 'package:intl/intl.dart';
+
 /// Premium-access rules. Mirrors backend `subscriptions/checker.py`
 /// and web `lib/premium.js`.
 bool hasPremiumAccess(Map<String, dynamic>? user) {
@@ -14,7 +16,8 @@ bool hasPremiumAccess(Map<String, dynamic>? user) {
     }
   }
 
-  if (user['subscription_status'] == 'active') {
+  if (user['subscription_status'] == 'active' ||
+      user['subscription_status'] == 'cancelled') {
     final exp = user['subscription_expiry'];
     if (exp != null) {
       final dt = DateTime.tryParse(exp.toString());
@@ -54,8 +57,10 @@ int trialDaysRemaining(Map<String, dynamic>? user) {
   if (end == null) return 0;
   final dt = DateTime.tryParse(end.toString());
   if (dt == null) return 0;
-  final days = dt.difference(DateTime.now()).inDays;
-  return days > 0 ? days + 1 : 0;
+  // Round the exact remaining time up: a fresh 180-day trial shows 180 (the old
+  // `inDays + 1` showed 181), and the last partial day still shows 1.
+  final secs = dt.difference(DateTime.now()).inSeconds;
+  return secs > 0 ? (secs / 86400).ceil() : 0;
 }
 
 /// The effective expiry date for the user's current access, if any.
@@ -68,5 +73,6 @@ String planExpiry(Map<String, dynamic>? user) {
   if (expiry == null) return 'Never';
   final dt = DateTime.tryParse(expiry.toString());
   if (dt == null) return 'Never';
-  return '${dt.day}/${dt.month}/${dt.year}';
+  // Unambiguous and in the user's timezone (5/6/2027 reads as 6 May to some users).
+  return DateFormat('dd MMM yyyy').format(dt.toLocal());
 }

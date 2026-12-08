@@ -31,12 +31,25 @@ final apiClientProvider = Provider<Dio>((ref) {
         }
         return handler.next(options);
       },
-      onError: (DioException e, handler) {
+      onError: (DioException e, handler) async {
         if (e.response?.statusCode == 401) {
-          // Session expired / invalid token. Signing out triggers the router
-          // redirect back to the login screen.
-          debugPrint('Unauthorized! Forcing re-login.');
-          FirebaseAuth.instance.signOut().catchError((_) {});
+          final options = e.requestOptions;
+          final user = FirebaseAuth.instance.currentUser;
+          if (user != null && options.extra['authRetry'] != true) {
+            try {
+              final token = await user.getIdToken(true);
+              if (token != null) {
+                options.extra['authRetry'] = true;
+                options.headers['Authorization'] = 'Bearer $token';
+                final response = await dio.fetch<dynamic>(options);
+                return handler.resolve(response);
+              }
+            } catch (retryError) {
+              debugPrint(
+                'Authenticated request retry failed: ${retryError.runtimeType}',
+              );
+            }
+          }
         } else if (e.response?.statusCode == 403) {
           // Premium feature accessed without an active plan/trial.
           debugPrint('Premium feature accessed without subscription.');
@@ -51,11 +64,20 @@ final apiClientProvider = Provider<Dio>((ref) {
 });
 
 /// Human-readable error message extracted from a [DioException].
-String apiErrorMessage(Object error, {String fallback = 'Something went wrong. Please try again.'}) {
+/// [error] may be null for client-side validation, which then shows [fallback].
+String apiErrorMessage(Object? error, {String fallback = 'Something went wrong. Please try again.'}) {
   if (error is DioException) {
     final data = error.response?.data;
-    if (data is Map && data['detail'] != null) {
-      return data['detail'].toString();
+    final detail = data is Map ? data['detail'] : null;
+    if (detail is String && detail.isNotEmpty) return detail;
+    if (detail is List && detail.isNotEmpty) {
+      // FastAPI 422: [{"loc": [...], "msg": "Value error, ...", ...}]
+      final first = detail.first;
+      final msg = first is Map ? first['msg']?.toString() : null;
+      if (msg != null && msg.isNotEmpty) {
+        return msg.replaceFirst(RegExp(r'^Value error,\s*'), '');
+      }
+      return fallback;
     }
     if (error.type == DioExceptionType.connectionTimeout ||
         error.type == DioExceptionType.sendTimeout ||

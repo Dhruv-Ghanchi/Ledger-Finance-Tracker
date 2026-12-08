@@ -1,4 +1,4 @@
-import 'dart:ui';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -7,6 +7,7 @@ import '../../core/providers/data_providers.dart';
 import '../../core/widgets/luxury_sheet.dart';
 import '../../core/widgets/luxury_controls.dart';
 import '../../core/utils/snackbar_utils.dart';
+import '../../core/utils/formatters.dart';
 
 class AddDebtSheet extends ConsumerStatefulWidget {
   final Map<String, dynamic>? editingDebt;
@@ -25,18 +26,23 @@ class _AddDebtSheetState extends ConsumerState<AddDebtSheet> {
   DateTime selectedDate = DateTime.now();
   bool isBusy = false;
 
+  List<Object?> _snapshot() => [type, personController.text, amountController.text, noteController.text, selectedDate.toIso8601String()];
+  late final List<Object?> _initialSnapshot;
+  bool _hasUnsavedChanges() => !listEquals(_snapshot(), _initialSnapshot);
+
   @override
   void initState() {
     super.initState();
     if (widget.editingDebt != null) {
       type = widget.editingDebt!['type'];
       personController.text = widget.editingDebt!['person_name'];
-      amountController.text = widget.editingDebt!['amount'].toString();
+      amountController.text = amountInputText(widget.editingDebt!['amount']);
       noteController.text = widget.editingDebt!['note'] ?? '';
       selectedDate = DateTime.parse(widget.editingDebt!['expected_date']);
     } else {
       type = 'to_collect';
     }
+    _initialSnapshot = _snapshot();
   }
 
   Future<void> _selectDate() async {
@@ -95,6 +101,7 @@ class _AddDebtSheetState extends ConsumerState<AddDebtSheet> {
     final typeAccentColor = type == 'to_collect' ? const Color(0xFF0F52BA) : const Color(0xFFF59E0B);
 
     return LuxuryBottomSheet(
+      hasUnsavedChanges: _hasUnsavedChanges,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

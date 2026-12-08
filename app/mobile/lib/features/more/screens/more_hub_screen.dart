@@ -8,14 +8,12 @@ import '../../settings/premium_upgrade_sheet.dart';
 import '../../settings/profile_settings_screen.dart';
 import '../../../core/utils/fy.dart';
 import '../../../core/providers/auth_provider.dart';
-import 'dart:ui';
 
 class MoreHubScreen extends ConsumerWidget {
   const MoreHubScreen({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
 
     return Scaffold(
       backgroundColor: const Color(0xFFF7F7F9),
@@ -139,7 +137,8 @@ class MoreHubScreen extends ConsumerWidget {
               ),
             ),
           ),
-          const SizedBox(height: 64),
+          // Clear the floating nav bar (body extends beneath it) plus the gesture inset.
+          SizedBox(height: 140 + MediaQuery.paddingOf(context).bottom),
         ],
       ),
     );

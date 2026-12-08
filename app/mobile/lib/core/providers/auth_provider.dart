@@ -37,9 +37,26 @@ class AuthNotifier extends StateNotifier<AuthState> {
     }
   }
 
+  // Sign-up fires two /users/sync calls at once: this listener's (no promo) and
+  // the sign-up screen's (with the promo). The server serialises them and stamps
+  // updated_at, so keep whichever response the server produced last; otherwise
+  // a stale response landing second shows a redeemed promo as "trial".
+  // _session drops responses that arrive after a logout / account switch.
+  int _session = 0;
+
+  bool _isCurrent(int session, Map incoming) {
+    if (session != _session) return false;
+    final held = state.dbUser;
+    if (held == null || held['firebase_uid'] != incoming['firebase_uid']) return true;
+    final a = DateTime.tryParse('${held['updated_at']}');
+    final b = DateTime.tryParse('${incoming['updated_at']}');
+    return a == null || b == null || !b.isBefore(a);
+  }
+
   void _init() {
     FirebaseAuth.instance.authStateChanges().listen((User? user) async {
       if (user != null) {
+        final session = _session;
         state = state.copyWith(firebaseUser: user, isLoading: true);
         try {
           // Attempt to sync with backend as done in React AuthContext
@@ -65,51 +82,69 @@ class AuthNotifier extends StateNotifier<AuthState> {
 
           final response = await apiClient.post('/users/sync', data: payload);
 
-          state = state.copyWith(dbUser: response.data, isLoading: false);
+          final data = Map<String, dynamic>.from(response.data as Map);
+          state = _isCurrent(session, data)
+              ? state.copyWith(dbUser: data, isLoading: false)
+              : state.copyWith(isLoading: false);
         } catch (e) {
           debugPrint('Failed to sync user with backend: $e');
-          state = state.copyWith(isLoading: false);
+          if (session == _session) state = state.copyWith(isLoading: false);
         }
       } else {
+        _session++;
         state = AuthState(isLoading: false);
       }
     });
   }
 
-  Future<void> syncWithBackend({String? promoCode}) async {
-    final user = state.firebaseUser;
-    if (user != null) {
-      try {
-        final providerData = user.providerData.isNotEmpty
-            ? user.providerData.first
-            : null;
+  Future<Map<String, dynamic>?> syncWithBackend({
+    User? user,
+    String? promoCode,
+    String? name,
+  }) async {
+    final activeUser = user ?? state.firebaseUser ?? FirebaseAuth.instance.currentUser;
+    if (activeUser == null) return null;
+    final session = _session;
 
-        final payload = <String, dynamic>{};
+    try {
+      final providerData = activeUser.providerData.isNotEmpty
+          ? activeUser.providerData.first
+          : null;
 
-        final name = user.displayName ?? providerData?.displayName;
-        if (name != null && name.isNotEmpty) {
-          payload['name'] = name;
-        }
-        final photo = user.photoURL ?? providerData?.photoURL ?? '';
-        if (photo.isNotEmpty) {
-          payload['profile_picture'] = photo;
-        }
-        final phone = user.phoneNumber ?? providerData?.phoneNumber ?? '';
-        if (phone.isNotEmpty) {
-          payload['phone'] = phone;
-        }
-        payload['provider'] = providerData?.providerId ?? 'email';
+      final payload = <String, dynamic>{};
 
-        if (promoCode != null && promoCode.isNotEmpty) {
-          payload['promo_code'] = promoCode;
-        }
-
-        final response = await apiClient.post('/users/sync', data: payload);
-
-        state = state.copyWith(dbUser: response.data);
-      } catch (e) {
-        debugPrint('Failed to manual sync: $e');
+      final resolvedName = (name != null && name.trim().isNotEmpty)
+          ? name.trim()
+          : activeUser.displayName ?? providerData?.displayName;
+      if (resolvedName != null && resolvedName.isNotEmpty) {
+        payload['name'] = resolvedName;
       }
+      final photo = activeUser.photoURL ?? providerData?.photoURL ?? '';
+      if (photo.isNotEmpty) {
+        payload['profile_picture'] = photo;
+      }
+      final phone = activeUser.phoneNumber ?? providerData?.phoneNumber ?? '';
+      if (phone.isNotEmpty) {
+        payload['phone'] = phone;
+      }
+      payload['provider'] = providerData?.providerId ?? 'email';
+
+      if (promoCode != null && promoCode.isNotEmpty) {
+        payload['promo_code'] = promoCode;
+      }
+
+      final response = await apiClient.post('/users/sync', data: payload);
+      final dbUser = Map<String, dynamic>.from(response.data as Map);
+      if (!_isCurrent(session, dbUser)) return dbUser;
+      state = state.copyWith(
+        firebaseUser: activeUser,
+        dbUser: dbUser,
+        isLoading: false,
+      );
+      return dbUser;
+    } catch (e) {
+      debugPrint('Failed to manual sync: $e');
+      return null;
     }
   }
 

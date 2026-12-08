@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../core/utils/formatters.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -16,9 +17,9 @@ class AnalyticsScreen extends ConsumerStatefulWidget {
 
 class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
   int _selectedMonth = DateTime.now().month;
-  int _selectedYear = DateTime.now().year;
+  final int _selectedYear = DateTime.now().year;
 
-  final nf = NumberFormat.currency(symbol: '₹', decimalDigits: 0, locale: 'en_IN');
+  final nf = const InrFormat();
 
   @override
   Widget build(BuildContext context) {
@@ -222,7 +223,10 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
       lineSpots.add(FlSpot(i.toDouble(), net));
     }
 
-    return SingleChildScrollView(
+    return RefreshIndicator(
+            onRefresh: () async { bumpDataRefresh(ref); ref.invalidate(monthlySummaryProvider); ref.invalidate(yearlySummaryProvider); ref.invalidate(debtsProvider); await ref.read(yearlySummaryProvider(currentFYStart()).future); },
+            child: SingleChildScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.only(left: 16, right: 16, bottom: 120),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -234,8 +238,8 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
               scrollDirection: Axis.horizontal,
               clipBehavior: Clip.none,
               children: [
-                _buildKpiCard('Total Income', totals['income'], 'Monthly', context),
-                _buildKpiCard('Total Expense', totals['expense'], 'Monthly', context),
+                _buildKpiCard('Total Income', totals['income'], 'Month · all', context),
+                _buildKpiCard('Total Expense', totals['expense'], 'Month · all', context),
                 _buildKpiCard('Net · Personal', personal['net'], 'FY: ${nf.format(yearlyTotals['personal_net'])}', context, tone: const Color(0xFF0F52BA)),
                 _buildKpiCard('Net · Business', business['net'], 'FY: ${nf.format(yearlyTotals['business_net'])}', context, tone: const Color(0xFFF59E0B)),
                 _buildKpiCard('To Collect', totalToCollect, 'Pending IOUs', context, tone: const Color(0xFF0F52BA)),
@@ -248,12 +252,12 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
           // Bar Chart: Income vs Expense
           _buildChartContainer(
             title: 'Monthly Income vs Expense',
-            subtitle: 'FY ${fyLabel(currentFYStart())}',
+            subtitle: fyLabel(currentFYStart()),
             height: 250,
             child: BarChart(
               BarChartData(
                 alignment: BarChartAlignment.spaceAround,
-                maxY: maxBarValue * 1.2,
+                maxY: niceAxisMax(maxBarValue * 1.1),
                 barTouchData: BarTouchData(enabled: false),
                 titlesData: FlTitlesData(
                   show: true,
@@ -278,7 +282,7 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
                       reservedSize: 40,
                       getTitlesWidget: (value, meta) {
                         if (value == 0) return const SizedBox();
-                        String t = value >= 100000 ? '${(value/100000).toStringAsFixed(0)}L' : value >= 1000 ? '${(value/1000).toStringAsFixed(0)}k' : value.toStringAsFixed(0);
+                        String t = axisTick(value);
                         return Text(t, style: const TextStyle(fontSize: 10, color: Color(0xFF71717A)));
                       },
                     ),
@@ -341,7 +345,7 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
           // Spline Line Chart: Net Trend
           _buildChartContainer(
             title: 'Net Trend',
-            subtitle: 'FY ${fyLabel(currentFYStart())}',
+            subtitle: fyLabel(currentFYStart()),
             height: 220,
             child: LineChart(
               LineChartData(
@@ -375,7 +379,7 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
                       reservedSize: 40,
                       getTitlesWidget: (value, meta) {
                         if (value == 0) return const SizedBox();
-                        String t = value.abs() >= 100000 ? '${(value/100000).toStringAsFixed(0)}L' : value.abs() >= 1000 ? '${(value/1000).toStringAsFixed(0)}k' : value.toStringAsFixed(0);
+                        String t = axisTick(value);
                         if (value < 0) t = '-$t';
                         return Text(t, style: const TextStyle(fontSize: 10, color: Color(0xFF71717A)));
                       },
@@ -387,8 +391,8 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
                 borderData: FlBorderData(show: false),
                 minX: 0,
                 maxX: rows.isNotEmpty ? (rows.length - 1).toDouble() : 0,
-                minY: minNet < 0 ? minNet * 1.2 : 0,
-                maxY: maxNet > 0 ? maxNet * 1.2 : 0,
+                minY: minNet < 0 ? -niceAxisMax(-minNet * 1.1) : 0,
+                maxY: maxNet > 0 ? niceAxisMax(maxNet * 1.1) : 0,
                 lineBarsData: [
                   LineChartBarData(
                     spots: lineSpots,
@@ -408,7 +412,7 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
           ),
         ],
       ),
-    );
+    ));
   }
 
   Widget _buildKpiCard(String label, dynamic value, String sub, BuildContext context, {Color? tone}) {
@@ -427,17 +431,24 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
         children: [
           Text(label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF71717A), letterSpacing: 0.5)),
           const Spacer(),
-          Text(
-            nf.format(valNum),
-            style: TextStyle(
-              fontSize: 20,
-              fontWeight: FontWeight.bold,
-              color: tone ?? Theme.of(context).textTheme.bodyLarge?.color,
-              fontFeatures: const [FontFeature.tabularFigures()],
+          // One line, shrunk to fit: paise or crore-sized amounts used to wrap
+          // and overflow the fixed-height card.
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              nf.format(valNum),
+              maxLines: 1,
+              style: TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.bold,
+                color: tone ?? Theme.of(context).textTheme.bodyLarge?.color,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
             ),
           ),
           const SizedBox(height: 4),
-          Text(sub, style: const TextStyle(fontSize: 10, color: Color(0xFFA1A1AA), fontFamily: 'JetBrains Mono')),
+          Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 10, color: Color(0xFFA1A1AA), fontFamily: 'JetBrains Mono')),
         ],
       ),
     );

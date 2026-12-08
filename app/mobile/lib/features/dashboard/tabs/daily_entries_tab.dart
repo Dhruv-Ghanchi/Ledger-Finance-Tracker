@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
+import '../../../core/utils/formatters.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import '../../../core/network/api_client.dart';
+import '../../../core/utils/snackbar_utils.dart';
 import '../../../core/providers/data_providers.dart';
-import '../../../core/utils/app_fonts.dart';
 import '../../../core/widgets/state_views.dart';
 import '../../entries/add_entry_sheet.dart';
 
@@ -19,14 +20,18 @@ class DailyEntriesTab extends ConsumerStatefulWidget {
 }
 
 class _DailyEntriesTabState extends ConsumerState<DailyEntriesTab> {
-  Future<void> _deleteEntry(int id) async {
+  // Ids are UUID strings (Postgres); an `int` parameter made every delete throw
+  // after the row had already been swiped away, so nothing reached the server.
+  Future<void> _deleteEntry(Object id) async {
     try {
       final dio = ref.read(apiClientProvider);
       await dio.delete('/entries/$id');
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Transaction deleted')));
-      bumpDataRefresh(ref);
+      if (mounted) showSuccessSnackbar(context, 'Transaction deleted');
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Failed to delete')));
+      if (mounted) showApiErrorSnackbar(context, e, fallback: 'Failed to delete');
+    } finally {
+      // Reload either way: on failure this brings the swiped row back.
+      bumpDataRefresh(ref);
     }
   }
 
@@ -43,7 +48,7 @@ class _DailyEntriesTabState extends ConsumerState<DailyEntriesTab> {
   Widget build(BuildContext context) {
     final entriesAsync = ref.watch(entriesProvider(widget.fyStart));
     final theme = Theme.of(context);
-    final numberFormat = NumberFormat.currency(symbol: '₹', locale: 'en_IN', decimalDigits: 0);
+    final numberFormat = const InrFormat();
 
     return entriesAsync.when(
       data: (allEntries) {
@@ -68,48 +73,57 @@ class _DailyEntriesTabState extends ConsumerState<DailyEntriesTab> {
           );
         }
 
-        // Group entries chronologically
-        final today = DateTime.now();
+        // Group entries chronologically. Older months get their own heading so a
+        // November entry is never filed under "Earlier this month".
+        final now = DateTime.now();
+        final today = DateTime(now.year, now.month, now.day);
         final yesterday = today.subtract(const Duration(days: 1));
-        
-        final List<Map<String, dynamic>> todayEntries = [];
-        final List<Map<String, dynamic>> yesterdayEntries = [];
-        final List<Map<String, dynamic>> earlierEntries = [];
 
-        for (var e in entries) {
-          final date = DateTime.parse(e['date']);
-          if (date.year == today.year && date.month == today.month && date.day == today.day) {
-            todayEntries.add(e);
-          } else if (date.year == yesterday.year && date.month == yesterday.month && date.day == yesterday.day) {
-            yesterdayEntries.add(e);
+        int byDateDesc(Map<String, dynamic> a, Map<String, dynamic> b) =>
+            DateTime.parse(b['date']).compareTo(DateTime.parse(a['date']));
+        final sorted = [for (final e in entries) Map<String, dynamic>.from(e as Map)]..sort(byDateDesc);
+
+        final groups = <String, List<Map<String, dynamic>>>{};
+        for (final e in sorted) {
+          final d = DateTime.parse(e['date']);
+          final day = DateTime(d.year, d.month, d.day);
+          final String heading;
+          if (day.isAfter(today)) {
+            heading = 'Upcoming';
+          } else if (day == today) {
+            heading = 'Today';
+          } else if (day == yesterday) {
+            heading = 'Yesterday';
+          } else if (d.year == today.year && d.month == today.month) {
+            heading = 'Earlier this month';
           } else {
-            earlierEntries.add(e);
+            heading = DateFormat('MMMM yyyy').format(d);
           }
+          groups.putIfAbsent(heading, () => []).add(e);
         }
 
-        todayEntries.sort((a, b) => DateTime.parse(b['date']).compareTo(DateTime.parse(a['date'])));
-        yesterdayEntries.sort((a, b) => DateTime.parse(b['date']).compareTo(DateTime.parse(a['date'])));
-        earlierEntries.sort((a, b) => DateTime.parse(b['date']).compareTo(DateTime.parse(a['date'])));
+        final rows = <({String? heading, Map<String, dynamic>? entry})>[];
+        groups.forEach((heading, group) {
+          if (rows.isNotEmpty) rows.add((heading: null, entry: null));
+          rows.add((heading: heading, entry: null));
+          rows.addAll(group.map((entry) => (heading: null, entry: entry)));
+        });
 
-        return ListView(
+        return RefreshIndicator(
+            onRefresh: () async { bumpDataRefresh(ref); ref.invalidate(entriesProvider); await ref.read(entriesProvider(widget.fyStart).future); },
+            child: ListView.builder(
+            physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.only(bottom: 120, top: 16),
-          children: [
-            if (todayEntries.isNotEmpty) ...[
-              _buildGroupHeader('Today', theme),
-              ...todayEntries.map((e) => _buildEntryItem(e, theme, numberFormat)),
-            ],
-            if (yesterdayEntries.isNotEmpty) ...[
-              const SizedBox(height: 16),
-              _buildGroupHeader('Yesterday', theme),
-              ...yesterdayEntries.map((e) => _buildEntryItem(e, theme, numberFormat)),
-            ],
-            if (earlierEntries.isNotEmpty) ...[
-              const SizedBox(height: 16),
-              _buildGroupHeader('Earlier this month', theme),
-              ...earlierEntries.map((e) => _buildEntryItem(e, theme, numberFormat)),
-            ],
-          ],
-        );
+          itemCount: rows.length,
+          itemBuilder: (context, index) {
+            final row = rows[index];
+            if (row.heading != null) {
+              return _buildGroupHeader(row.heading!, theme);
+            }
+            if (row.entry == null) return const SizedBox(height: 8);
+            return _buildEntryItem(row.entry!, theme, numberFormat);
+          },
+        ));
       },
       loading: () => const LoadingView(),
       error: (err, stack) => ErrorView(
@@ -129,7 +143,7 @@ class _DailyEntriesTabState extends ConsumerState<DailyEntriesTab> {
     );
   }
 
-  Widget _buildEntryItem(Map<String, dynamic> e, ThemeData theme, NumberFormat numberFormat) {
+  Widget _buildEntryItem(Map<String, dynamic> e, ThemeData theme, InrFormat numberFormat) {
     final isIncome = e['type'] == 'income';
     final isPersonal = e['scope'] == 'personal';
 
@@ -156,7 +170,7 @@ class _DailyEntriesTabState extends ConsumerState<DailyEntriesTab> {
           context: context,
           builder: (ctx) => AlertDialog(
             title: const Text('Delete this transaction?'),
-            content: Text('${e['category']} · ₹${e['amount']}'),
+            content: Text('${e['category']} · ${formatINR(e['amount'] as num?)}'),
             actions: [
               TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
               TextButton(

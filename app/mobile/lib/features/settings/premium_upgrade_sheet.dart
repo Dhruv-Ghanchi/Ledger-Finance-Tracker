@@ -4,6 +4,7 @@ import '../../core/config/app_config.dart';
 import '../../core/network/api_client.dart';
 import '../../core/providers/auth_provider.dart';
 import '../../core/utils/app_fonts.dart';
+import '../../core/utils/premium.dart';
 import 'package:razorpay_flutter/razorpay_flutter.dart';
 
 class PremiumUpgradeSheet extends ConsumerStatefulWidget {
@@ -67,13 +68,23 @@ class _PremiumUpgradeSheetState extends ConsumerState<PremiumUpgradeSheet> {
 
   void _handlePaymentSuccess(PaymentSuccessResponse response) async {
     try {
-      final dio = ref.read(apiClientProvider);
-      await dio.post('/users/sync');
-      await ref.read(authProvider.notifier).syncWithBackend();
+      final requestedPlan = _loadingPlan;
+      final updatedUser =
+          await ref.read(authProvider.notifier).syncWithBackend();
+      final hasConfirmedAccess = updatedUser?['plan'] == requestedPlan &&
+          hasPremiumAccess(updatedUser);
 
       if (mounted) {
         setState(() => _loadingPlan = null);
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Subscription activated successfully!')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              hasConfirmedAccess
+                  ? 'Subscription confirmed. Premium access is active.'
+                  : 'Payment received. Premium access will start after Razorpay confirms it.',
+            ),
+          ),
+        );
         Navigator.pop(context);
       }
     } catch (e) {

@@ -77,37 +77,6 @@ class ActionChoiceSheet extends StatelessWidget {
     );
   }
 
-  Widget _buildWideCard(BuildContext context, IconData icon, String title, String subtitle, VoidCallback onTap) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(20),
-      child: Container(
-        padding: const EdgeInsets.all(20),
-        decoration: BoxDecoration(
-          border: Border.all(color: const Color(0xFFE2E2E5)),
-          borderRadius: BorderRadius.circular(20),
-          color: const Color(0xFFF4F4F5),
-        ),
-        child: Row(
-          children: [
-            Icon(icon, size: 28, color: const Color(0xFF0F0F10)),
-            const SizedBox(width: 16),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF0F0F10))),
-                  const SizedBox(height: 4),
-                  Text(subtitle, style: const TextStyle(fontSize: 12, color: Color(0xFF64646A))),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   Widget _buildSmallCard(BuildContext context, IconData icon, String title, VoidCallback onTap) {
     return InkWell(
       onTap: onTap,

@@ -15,7 +15,13 @@ class DashboardScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final currentIndex = ref.watch(dashboardTabIndexProvider);
 
-    return Scaffold(
+    // Android back: return to Home from other tabs; only exit from Home.
+    return PopScope(
+      canPop: currentIndex == 0,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) ref.read(dashboardTabIndexProvider.notifier).state = 0;
+      },
+      child: Scaffold(
       extendBody: true, // Content scrolls under the floating nav bar
       body: _buildBody(currentIndex),
       bottomNavigationBar: SafeArea(
@@ -47,7 +53,7 @@ class DashboardScreen extends ConsumerWidget {
           ),
         ),
       ),
-    );
+    ));
   }
 
   Widget _buildCenterButton(BuildContext context) {

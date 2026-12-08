@@ -20,7 +20,7 @@ class ImportSheet extends ConsumerStatefulWidget {
 }
 
 class _ImportSheetState extends ConsumerState<ImportSheet> {
-  static const _allowed = ['jpg', 'jpeg', 'png', 'pdf', 'csv', 'xls', 'xlsx', 'webp'];
+  static const _allowed = ['jpg', 'jpeg', 'png', 'pdf', 'csv', 'xlsx', 'webp'];
   static const int _maxSizeBytes = 10 * 1024 * 1024;
 
   bool _loading = false;
